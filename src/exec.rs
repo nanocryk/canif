@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use crate::binding::Bindings;
 use crate::config;
 use crate::discovery::{Origin, Script};
-use crate::output::{self, Trim};
+use crate::output::{self, Delivery};
 
 const ENV_PREFIX: &str = "CANIF_";
 const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-File"];
@@ -34,14 +34,13 @@ pub enum ExecError {
     Wait { source: io::Error },
 }
 
-/// Runs the script in the inherited cwd with its output relayed and logged, returning the exit code to propagate.
+/// Runs the script in the inherited cwd, returning the exit code to propagate.
 pub fn run(
     script: &Script,
     origin: &Origin,
     config: &config::Config,
     bindings: &Bindings,
-    trim: Trim,
-    logs_dir: Option<&Path>,
+    delivery: Delivery,
 ) -> Result<i32, ExecError> {
     let program = interpreter(&script.extension, config)?;
     let mut command = Command::new(&program);
@@ -59,10 +58,11 @@ pub fn run(
     command
         .env("CANIF_DIR", portable_path(&origin.canif_dir))
         .env("CANIF_PROJECT", portable_path(&origin.project_dir))
-        .envs(bindings.env.iter().map(|(name, value)| (name, value)))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = command.spawn().map_err(|source| {
+        .envs(bindings.env.iter().map(|(name, value)| (name, value)));
+    if let Delivery::Relayed { .. } = delivery {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
+    let mut child = command.spawn().map_err(|source| {
         let program = program.to_string_lossy().into_owned();
         if source.kind() == io::ErrorKind::NotFound {
             ExecError::InterpreterNotFound {
@@ -73,8 +73,11 @@ pub fn run(
             ExecError::Spawn { program, source }
         }
     })?;
-    let status = output::relay(child, trim, logs_dir, &script.name)
-        .map_err(|source| ExecError::Wait { source })?;
+    let status = match delivery {
+        Delivery::Relayed { trim, logs_dir } => output::relay(child, trim, logs_dir, &script.name),
+        Delivery::Raw => child.wait(),
+    }
+    .map_err(|source| ExecError::Wait { source })?;
     Ok(status.code().unwrap_or(1))
 }
 

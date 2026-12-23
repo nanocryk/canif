@@ -31,6 +31,18 @@ impl Trim {
     }
 }
 
+/// How the script's output reaches the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery<'dir> {
+    /// Piped through canif, trimmed and logged.
+    Relayed {
+        trim: Trim,
+        logs_dir: Option<&'dir Path>,
+    },
+    /// The script inherits canif's streams: no trim, no log.
+    Raw,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Stdout,

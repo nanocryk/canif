@@ -89,8 +89,8 @@ canif list [terms...]   scripts with usage lines, filtered by name/description,
 canif show <name>       full arg rules and source path
 canif auto [--head <n>] [--tail <n>] <name> ...
                         validate, then run; refuses `risky: true` scripts
-canif run [--head <n>] [--tail <n>] <name> ...
-                        same, for any script
+canif run [--head <n>] [--tail <n>] [--raw] <name> ...
+                        same, for any script; --raw attaches it to the terminal
 canif misses            unknown names and validation failures, grouped by script name
 canif check             validate every header and config, report conflicts and stray files
 canif guide             script authoring reference (header format, arg kinds, env, config)
@@ -137,6 +137,7 @@ Run `canif check` after writing a script.
 - `head` lines print live; `tail` lines print when the script exits. When both are set and the output fits, everything prints once.
 - Every run's full output is logged to `~/.canif/.logs/<unix-millis>-<pid>-<name>.log` (`/` in the name becomes `_`), written line by line as it arrives. Each logged line starts with the time since the script started (`[  123.4s] `), so slow steps stand out; the console shows lines unchanged. The newest 50 logs are kept.
 - canif prints `canif: log <path>` to stderr before the script starts, so an agent can read the log of a run still in progress. When the script ends, canif appends `canif: exited <code> after <seconds>s` to the log: a log without it belongs to a run still going (or killed).
+- `canif run --raw` is for humans: the script gets the terminal directly (colors, progress bars, prompts), with no trimming and no log.
 - When lines were dropped, canif prints `canif: output trimmed (<dropped> of <total> lines), full log: <path>` to stderr where the gap is, so the agent reads the log instead of re-running. A log that cannot be written prints one warning and never fails the run.
 
 ## Miss log

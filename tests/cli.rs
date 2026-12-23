@@ -765,6 +765,22 @@ fn auto_accepts_trim_options() {
 }
 
 #[test]
+fn raw_run_prints_everything_and_writes_no_log() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/count.sh",
+        &COUNT
+            .replace("# args:", "# output: {head: 1, tail: 1}\n# args:")
+            .replace("done", "done; echo oops >&2; exit 3"),
+    );
+    let output = fixture.canif(&["run", "--raw", "count", "5"]);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert_eq!(stdout(&output), numbered(1..=5));
+    assert_eq!(stderr(&output), "oops\n");
+    assert!(!logs_dir(&fixture).exists());
+}
+
+#[test]
 fn stderr_lines_stay_on_stderr() {
     let fixture = Fixture::new();
     fixture.write(

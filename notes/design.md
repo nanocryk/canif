@@ -125,6 +125,7 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - Log file: `<unix-millis, 20 digits>-<pid>-<name, / as _>.log`, merged lines only, each prefixed by the seconds since the script started (`[  123.4s] `, width 7, one decimal). A line without a trailing newline ends at the next line's prefix. The console gets lines unchanged.
 - After the script exits, the log ends with `canif: exited <code> after <seconds>s`. A log without it belongs to a run still going or killed.
 - Retention keeps the 50 names that sort last. A log write or prune failure prints one `canif: ` warning and never changes the exit code.
+- `canif run --raw` skips all of the above: the script inherits canif's stdin, stdout and stderr (colors, progress bars and prompts work as when run by hand), the header trim is ignored, and no log is written or pruned. Meant for humans; `--raw` with `--head` or `--tail` is an argument error, and `auto` has no `--raw`.
 - Header `output` values must be positive integers; 0, negatives and unknown keys are header errors. `show` prints `output: head <n>, tail <n>` (keys set only) after `source:` / `risky:`.
 
 ## Miss log
@@ -147,7 +148,7 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
   - A `risky: true` script is marked so the agent picks the right subcommand on the first call: `  deploy/prod <env:staging|prod>  # [risky] Deploy the app`.
   - Ends with a `shadowed:` block when a script matching the terms is hidden by a same-named one in a nearer `.canif`, one line per hidden script: `  <name>  <its .canif path>  (by <winner .canif path>)`. A name hidden by a same-dir conflict reads `(by conflict in <.canif path>)`. Same-dir conflicts themselves are not shadowing: `canif check` reports them.
 - `canif show <name>`: usage line (prefixed `canif run` for risky scripts, `canif auto` otherwise, as in validation errors), description, source path, `risky: true` for risky scripts, then one line per arg: `arg <name>: <kind>, required|optional[, many][, default: ...][, help: ...]`.
-- `canif run [--head <n>] [--tail <n>] <name> [args...]`: validate, then exec, for any script. Everything after the name goes to the script's arg parsing, including `--help` and `--`. The command for humans, and for risky scripts.
+- `canif run [--head <n>] [--tail <n>] [--raw] <name> [args...]`: validate, then exec, for any script. Everything after the name goes to the script's arg parsing, including `--help` and `--`. The command for humans, and for risky scripts.
 - `canif auto [--head <n>] [--tail <n>] <name> [args...]`: same as `run`, but refuses `risky: true` scripts and names `canif run`. The command for allowlisting.
 - `canif misses`: the miss log grouped by script name, with counts.
 - `canif check`: validate all headers. Header errors, name conflicts, unreadable entries and invalid configs exit 1; unknown files are warnings. It reports every problem instead of stopping at the first; other commands fail on the first discovery problem.

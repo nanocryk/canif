@@ -9,7 +9,7 @@ use crate::discovery::{self, Discovery, DiscoveryError, Script};
 use crate::exec::{self, ExecError};
 use crate::header::{self, ArgKind, ArgSpec, Arity, Header, HeaderError, Presence, Risk};
 use crate::misses;
-use crate::output::{LOGS_DIR, Trim};
+use crate::output::{Delivery, LOGS_DIR, Trim};
 use crate::suggest;
 use crate::usage;
 
@@ -30,7 +30,7 @@ pub enum Action {
     /// Validate args against the script header, then run it.
     // Without this, a `--help` right after the name is taken by clap instead of the script.
     #[command(disable_help_flag = true)]
-    Run(Invocation),
+    Run(RunInvocation),
     /// Same as `run`, but refuses scripts whose header sets `risky: true`. Meant for allowlisting.
     #[command(disable_help_flag = true)]
     Auto(Invocation),
@@ -59,6 +59,25 @@ pub struct Invocation {
         allow_hyphen_values = true
     )]
     command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RunInvocation {
+    #[command(flatten)]
+    invocation: Invocation,
+    /// Attach the script to the terminal: full output, no trimming, no log
+    #[arg(long, conflicts_with_all = ["head", "tail"])]
+    raw: bool,
+}
+
+impl RunInvocation {
+    fn streams(&self) -> Streams {
+        if self.raw {
+            Streams::Raw
+        } else {
+            Streams::Relayed
+        }
+    }
 }
 
 impl Invocation {
@@ -121,8 +140,12 @@ pub fn execute(cli: Cli) -> Result<i32, CliError> {
             emit(&show(script, &load_header(script)?))?;
             Ok(0)
         }
-        Action::Run(invocation) => run(&invocation, Mode::Any),
-        Action::Auto(invocation) => run(&invocation, Mode::Auto),
+        Action::Run(run_invocation) => run(
+            &run_invocation.invocation,
+            Mode::Any,
+            run_invocation.streams(),
+        ),
+        Action::Auto(invocation) => run(&invocation, Mode::Auto, Streams::Relayed),
         Action::Misses => {
             emit(&misses_summary()?)?;
             Ok(0)
@@ -163,9 +186,18 @@ enum Mode {
     Auto,
 }
 
-fn run(invocation: &Invocation, mode: Mode) -> Result<i32, CliError> {
+/// How a run hands the script's output to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Streams {
+    /// Trimmed and logged by canif.
+    Relayed,
+    /// `canif run --raw`: inherited from canif.
+    Raw,
+}
+
+fn run(invocation: &Invocation, mode: Mode, streams: Streams) -> Result<i32, CliError> {
     let home = std::env::home_dir();
-    let result = run_script(invocation, mode, home.as_deref());
+    let result = run_script(invocation, mode, streams, home.as_deref());
     let miss_reason = match &result {
         Err(CliError::UnknownScript { .. }) => Some("unknown script".to_owned()),
         Err(CliError::Bind(error)) => Some(error.reason()),
@@ -182,7 +214,12 @@ fn run(invocation: &Invocation, mode: Mode) -> Result<i32, CliError> {
     result
 }
 
-fn run_script(invocation: &Invocation, mode: Mode, home: Option<&Path>) -> Result<i32, CliError> {
+fn run_script(
+    invocation: &Invocation,
+    mode: Mode,
+    streams: Streams,
+    home: Option<&Path>,
+) -> Result<i32, CliError> {
     let discovery = discover()?;
     let script = find(&discovery, invocation.name())?;
     let header = load_header(script)?;
@@ -193,18 +230,23 @@ fn run_script(invocation: &Invocation, mode: Mode, home: Option<&Path>) -> Resul
     }
     let bindings = binding::bind(&script.name, &header, invocation.args())?;
     let origin = &discovery.origins[script.origin];
-    let trim = header.output.overridden_by(Trim {
-        head: invocation.head,
-        tail: invocation.tail,
-    });
     let logs_dir = home.map(|home| home.join(discovery::DIR_NAME).join(LOGS_DIR));
+    let delivery = match streams {
+        Streams::Relayed => Delivery::Relayed {
+            trim: header.output.overridden_by(Trim {
+                head: invocation.head,
+                tail: invocation.tail,
+            }),
+            logs_dir: logs_dir.as_deref(),
+        },
+        Streams::Raw => Delivery::Raw,
+    };
     Ok(exec::run(
         script,
         origin,
         &discovery.config,
         &bindings,
-        trim,
-        logs_dir.as_deref(),
+        delivery,
     )?)
 }
 
@@ -488,12 +530,16 @@ fn plural<'word>(count: usize, one: &'word str, many: &'word str) -> &'word str 
 mod tests {
     use super::*;
 
-    fn run_invocation(argv: &[&str]) -> Invocation {
+    fn run_command(argv: &[&str]) -> RunInvocation {
         let cli = Cli::try_parse_from(argv).unwrap();
-        let Action::Run(invocation) = cli.action else {
+        let Action::Run(run_invocation) = cli.action else {
             panic!("expected run");
         };
-        invocation
+        run_invocation
+    }
+
+    fn run_invocation(argv: &[&str]) -> Invocation {
+        run_command(argv).invocation
     }
 
     fn run_args(argv: &[&str]) -> (String, Vec<String>) {
@@ -523,6 +569,26 @@ mod tests {
             panic!("expected auto");
         };
         assert_eq!(invocation.tail, NonZeroUsize::new(2));
+    }
+
+    #[test]
+    fn raw_is_run_only_and_excludes_trimming() {
+        let run_invocation = run_command(&["canif", "run", "--raw", "x", "--raw"]);
+        assert_eq!(run_invocation.streams(), Streams::Raw);
+        assert_eq!(run_invocation.invocation.args(), ["--raw"]);
+        assert_eq!(
+            run_command(&["canif", "run", "x"]).streams(),
+            Streams::Relayed
+        );
+
+        for trim in ["--head", "--tail"] {
+            assert!(Cli::try_parse_from(["canif", "run", "--raw", trim, "3", "x"]).is_err());
+        }
+        let cli = Cli::try_parse_from(["canif", "auto", "--raw", "x"]).unwrap();
+        let Action::Auto(invocation) = cli.action else {
+            panic!("expected auto");
+        };
+        assert_eq!(invocation.name(), "--raw");
     }
 
     #[test]
