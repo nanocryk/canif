@@ -63,8 +63,9 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - `description` and `help` are folded to one line: every run of whitespace or control chars (newlines, tabs, NUL) becomes one space, ends trimmed. YAML block scalars (`|`, `>`) can wrap long text.
 - `risky: true`: `canif auto` refuses the script, so it runs only through `canif run`, which stays off the allowlist so Claude Code prompts for every call. canif itself never prompts.
 - `output: {head: <n>, tail: <n>}`: default trimming of the script's output (either key or both).
+- `output: summary`: only the lines the script marks are printed, see [Shown lines](#shown-lines).
 - `args` is a map; key order is the positional order.
-- Arg names match `[a-z][a-z0-9-]*`. `dry-run` is passed as `--dry-run` and exported as `CANIF_DRY_RUN`. The charset makes this mapping collision-free.
+- Arg names match `[a-z][a-z0-9-]*`. `dry-run` is passed as `--dry-run` and exported as `CANIF_DRY_RUN`. The charset makes this mapping collision-free. `dir`, `project` and `show` are header errors: their variables are canif's own.
 - Arg kind is inferred:
   - `choices: [...]`: enum. A choice that call-time validation would reject (leading `-`, newline, NUL) is a header error.
   - `pattern: <regex>`: string matching the anchored regex.
@@ -102,6 +103,8 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - Script runs in the caller's cwd.
 - `CANIF_DIR`: the `.canif/` directory holding the running script (never one found from the cwd). Used to call other scripts and source libs: `source "$CANIF_DIR/_lib/common.sh"`.
 - `CANIF_PROJECT`: parent of `CANIF_DIR`. Used for project paths: `cd "$CANIF_PROJECT"`.
+- `CANIF_SHOW`: the marker of the lines to print, see [Shown lines](#shown-lines).
+- `.py` scripts get `PYTHONUNBUFFERED=1`, unless the variable is already set: Python holds back piped output otherwise, and the log would lag behind the run.
 - A script may call `canif auto other/script ...` to get validation on the nested call.
 - Every inherited `CANIF_*` variable (case-insensitive) is removed before the script's own are set, so nested calls don't leak optional args.
 - On Windows, `CANIF_DIR`, `CANIF_PROJECT` and the script path given to the interpreter use forward slashes.
@@ -116,7 +119,10 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 
 - Trimming: `head` and `tail` from the header, overridden per call with options before the script name: `canif auto --tail 80 cargo/test core`.
 - The full output of every run is written live to `~/.canif/.logs/`. canif keeps the last 50 logs and deletes older ones on each run.
-- canif prints `canif: log <path>` to stderr before the script starts, so an agent can read a run still in progress. When output was trimmed, the path is printed again with the notice, so the agent reads the rest instead of re-running.
+- canif prints `canif: log <path>` to stderr only when the log is worth reading, at most once per run:
+  - `output: summary`: before the script starts, since the log holds what is not printed.
+  - Any other script: once it has run for 10s, so an agent can follow it, or at the end when it failed.
+  - Trimmed output: the trimmed notice carries the path, so the agent reads the rest instead of re-running. A failed run does not repeat it.
 - stdout and stderr are piped and read line by line (split on `\n`, bytes, a final unterminated line kept). Lines of both streams are merged in arrival order: that sequence is what `head` / `tail` count and what the log holds. Each printed line goes to the stream it came from.
 - canif returns when the script exits, not when its pipes close: a background process started by the script can hold them open. After exit, output is still relayed until no line arrives for 100ms.
 - On Windows the caller still waits for background processes a script leaves running: they inherit canif's own output handles.
@@ -126,7 +132,25 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - After the script exits, the log ends with `canif: exited <code> after <seconds>s`. A log without it belongs to a run still going or killed.
 - Retention keeps the 50 names that sort last. A log write or prune failure prints one `canif: ` warning and never changes the exit code.
 - `canif run --raw` skips all of the above: the script inherits canif's stdin, stdout and stderr (colors, progress bars and prompts work as when run by hand), the header trim is ignored, and no log is written or pruned. Meant for humans; `--raw` with `--head` or `--tail` is an argument error, and `auto` has no `--raw`.
-- Header `output` values must be positive integers; 0, negatives and unknown keys are header errors. `show` prints `output: head <n>, tail <n>` (keys set only) after `source:` / `risky:`.
+- Header `head` and `tail` values must be positive integers; 0, negatives, unknown keys and any word but `summary` are header errors. `show` prints `output: head <n>, tail <n>` (keys set only) or `output: summary` after `source:` / `risky:`.
+
+### Shown lines
+
+- A script has two channels, the log and the caller. The log always gets every line. With `output: summary`, the caller only gets the lines starting with the marker in `CANIF_SHOW`: the raw output of a tool stays in the log, live, and the script prints a summary of it.
+
+  ```sh
+  cargo test 2>&1 | tee "$raw"               # log
+  echo "$CANIF_SHOW 433 passed, 0 failed"    # log and caller
+  summarize | sed "s/^/$CANIF_SHOW /"        # log and caller, several lines
+  ```
+
+- A marker rather than a third file descriptor: a plain print works in every language, line order is kept, and extra descriptors do not reach Python and Node reliably on Windows.
+- The marker is `@show-<8 hex digits>`, random per run, so a tool's output cannot carry it by accident. It counts only at the start of a line, on stdout or stderr. The marker and one space after it are removed, in the log too.
+- It is set and removed for every script, so a shared `_lib/` helper can mark lines without knowing the caller's header. Without `output: summary`, it changes nothing else.
+- `head` / `tail` given per call apply to the shown lines.
+- When a summary script fails and unmarked lines came after its last marked one, it died before summarizing: canif prints `canif: exited <code>, last <n> log lines:` and those lines, 20 at most. A script that ends on its summary gets nothing more.
+- With `canif run --raw`, `CANIF_SHOW` is empty and everything prints.
+- The lines a nested `canif auto` shows are ordinary lines for the outer script.
 
 ## Miss log
 

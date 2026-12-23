@@ -39,9 +39,10 @@ Called as: `canif auto cargo/test core --filter foo --release` (agents, allowlis
 - `description` is required. It is what `canif list <terms>` searches.
 - `description` and `help` are folded to one line (whitespace runs become one space), so `|` / `>` blocks can wrap long text.
 - Quote YAML values containing `: ` or starting with a special character: `'...'`.
-- Arg names match `[a-z][a-z0-9-]*`. Key order is the positional order.
+- Arg names match `[a-z][a-z0-9-]*`, except `dir`, `project` and `show`. Key order is the positional order.
 - `risky: true`: `canif auto` refuses the script, so it only runs through `canif run`, which is not allowlisted and makes the agent frontend ask. Use for deploys, deletions, anything hard to undo.
-- `output: {head: <n>, tail: <n>}` (either key or both, positive): print only the first / last n lines of the merged stdout and stderr. The full output goes to a log under `~/.canif/.logs/`, written live with each line prefixed by the seconds since the start (`[  123.4s] `), whose path canif prints before the script starts and again when lines were dropped. The log ends with `canif: exited <code> after <seconds>s` once the script exits. A script writing a long-running tool's raw output to its own file prints that file's path first, so it lands in canif's log too. `canif auto --head <n> --tail <n> <name> ...` overrides per call.
+- `output: summary`: print only the lines the script marks, log everything. For any script wrapping a verbose tool, see [Output](#output).
+- `output: {head: <n>, tail: <n>}` (either key or both, positive): print only the first / last n lines of the merged stdout and stderr. `canif auto --head <n> --tail <n> <name> ...` overrides per call.
 
 ## Arg kinds (at most one per arg)
 
@@ -72,7 +73,43 @@ Ints reach the script in canonical form: `+5` is `5`, `0008` is `8`.
 - `CANIF_<NAME>` per arg, `-` becomes `_` (`dry-run` is `CANIF_DRY_RUN`). Absent optional args are unset, or set to their `default`. Flags are `1` or unset.
 - The `many` arg is the script's argv (`"$@"`) and its env var joined with newlines.
 - `CANIF_DIR`: the `.canif/` holding the script (`source "$CANIF_DIR/_lib/x.sh"`). `CANIF_PROJECT`: its parent.
+- `CANIF_SHOW`: starts the lines to print, see [Output](#output).
 - Inherited `CANIF_*` variables are cleared. The exit code is the script's.
+
+## Output
+
+Every line a script writes goes to its log under `~/.canif/.logs/`, live, prefixed by the seconds since the start (`[  123.4s] `). The log ends with `canif: exited <code> after <seconds>s`.
+
+With `output: summary` in the header, only the lines starting with `$CANIF_SHOW` are printed, without that marker and the space after it. Let the tool write its raw output, then print a marked summary.
+
+Bash:
+
+```
+cargo test 2>&1 | tee "$raw"               # log only
+echo "$CANIF_SHOW 433 passed, 0 failed"    # printed
+summarize | sed "s/^/$CANIF_SHOW /"        # printed, several lines
+```
+
+Python:
+
+```
+print("raw details")                             # log only
+print(os.environ["CANIF_SHOW"], "433 passed")    # printed
+```
+
+JavaScript (needs `js: node` in the config):
+
+```
+console.log("raw details");                           // log only
+console.log(process.env.CANIF_SHOW, "433 passed");    // printed
+```
+
+- The marker counts only at the start of a line, on stdout or stderr. It changes on every run: never write it by hand.
+- Do not send a tool's raw output to a private temp file only: it would be missing from the log.
+- A failing script needs no fallback: when it stops before its summary, canif prints the last 20 raw lines.
+- A shared `_lib/` helper can mark lines for any script: without `output: summary`, the marker is just removed.
+- `canif run --raw`: `CANIF_SHOW` is empty, everything prints.
+- canif prints the log path when the header says `output: summary`, when the run passes 10 seconds, fails, or was trimmed.
 
 ## Config: `.canif/.config.yml`
 

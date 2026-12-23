@@ -8,9 +8,11 @@ use std::process::{Command, Stdio};
 use crate::binding::Bindings;
 use crate::config;
 use crate::discovery::{Origin, Script};
-use crate::output::{self, Delivery};
+use crate::output::{self, Delivery, Marker};
 
 const ENV_PREFIX: &str = "CANIF_";
+/// Python block-buffers piped output, which would hold lines back from the live log.
+const PYTHON_UNBUFFERED: &str = "PYTHONUNBUFFERED";
 const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-File"];
 
 #[derive(Debug, thiserror::Error)]
@@ -58,9 +60,17 @@ pub fn run(
     command
         .env("CANIF_DIR", portable_path(&origin.canif_dir))
         .env("CANIF_PROJECT", portable_path(&origin.project_dir))
+        .env("CANIF_SHOW", "")
         .envs(bindings.env.iter().map(|(name, value)| (name, value)));
+    if script.extension == "py" && std::env::var_os(PYTHON_UNBUFFERED).is_none() {
+        command.env(PYTHON_UNBUFFERED, "1");
+    }
+    let marker = Marker::random();
     if let Delivery::Relayed { .. } = delivery {
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+            .env("CANIF_SHOW", marker.as_str())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
     }
     let mut child = command.spawn().map_err(|source| {
         let program = program.to_string_lossy().into_owned();
@@ -74,7 +84,11 @@ pub fn run(
         }
     })?;
     let status = match delivery {
-        Delivery::Relayed { trim, logs_dir } => output::relay(child, trim, logs_dir, &script.name),
+        Delivery::Relayed {
+            trim,
+            shown,
+            logs_dir,
+        } => output::relay(child, trim, shown, &marker, logs_dir, &script.name),
         Delivery::Raw => child.wait(),
     }
     .map_err(|source| ExecError::Wait { source })?;

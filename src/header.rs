@@ -5,17 +5,27 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::binding::{self, Rule};
-use crate::output::Trim;
+use crate::output::{Shown, Trim};
 
 const COMMENT_PREFIXES: [&str; 2] = ["#", "//"];
 const FENCE: &str = "---";
+/// Args whose variable would replace one canif sets for every script.
+const RESERVED_NAMES: [&str; 3] = ["dir", "project", "show"];
+/// The `output` word for printing marked lines only.
+pub const SUMMARY: &str = "summary";
 
 #[derive(Debug, Clone)]
 pub struct Header {
     pub description: String,
     pub risk: Risk,
-    pub output: Trim,
+    pub output: OutputSpec,
     pub args: IndexMap<String, ArgSpec>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OutputSpec {
+    pub trim: Trim,
+    pub shown: Shown,
 }
 
 /// `risky: true` scripts are refused by `canif auto`, the allowlisted subcommand.
@@ -93,6 +103,8 @@ pub enum HeaderError {
 pub enum SpecError {
     #[error("arg `{arg}`: name must match [a-z][a-z0-9-]*")]
     InvalidName { arg: String },
+    #[error("arg `{arg}`: reserved name, canif sets `{variable}` itself")]
+    ReservedName { arg: String, variable: String },
     #[error("arg `{arg}`: at most one of `choices`, `pattern`, `type` may be given")]
     ConflictingKinds { arg: String },
     #[error("arg `{arg}`: `min` / `max` require `type: int`")]
@@ -142,8 +154,24 @@ struct RawHeader {
 }
 
 #[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "`output` must be `summary` or `{head: <n>, tail: <n>}`"
+)]
+enum RawOutput {
+    Word(RawOutputWord),
+    Trim(RawTrim),
+}
+
+#[derive(Deserialize)]
+enum RawOutputWord {
+    #[serde(rename = "summary")]
+    Summary,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawOutput {
+struct RawTrim {
     head: Option<i64>,
     tail: Option<i64>,
 }
@@ -185,11 +213,18 @@ pub fn parse(source: &str) -> Result<Header, HeaderError> {
     }
     validate_many(&args)?;
     let output = match raw.output {
-        Some(output) => Trim {
-            head: line_count("head", output.head)?,
-            tail: line_count("tail", output.tail)?,
+        Some(RawOutput::Word(RawOutputWord::Summary)) => OutputSpec {
+            trim: Trim::default(),
+            shown: Shown::Marked,
         },
-        None => Trim::default(),
+        Some(RawOutput::Trim(trim)) => OutputSpec {
+            trim: Trim {
+                head: line_count("head", trim.head)?,
+                tail: line_count("tail", trim.tail)?,
+            },
+            shown: Shown::All,
+        },
+        None => OutputSpec::default(),
     };
     Ok(Header {
         description: fold(&raw.description),
@@ -277,6 +312,10 @@ fn build_spec(name: &str, raw: RawArg) -> Result<ArgSpec, SpecError> {
     let arg = name.to_owned();
     if !is_valid_name(name) {
         return Err(SpecError::InvalidName { arg });
+    }
+    if RESERVED_NAMES.contains(&name) {
+        let variable = env_name(name);
+        return Err(SpecError::ReservedName { arg, variable });
     }
     let kinds_given = [
         raw.choices.is_some(),
@@ -849,14 +888,36 @@ cargo test -p \"$CANIF_CRATE\" ${CANIF_RELEASE:+--release} -- \"${CANIF_FILTER:-
     #[test]
     fn output_trimming() {
         let header = parse("# ---\n# description: x\n# ---\n").unwrap();
-        assert_eq!(header.output, Trim::default());
+        assert_eq!(header.output, OutputSpec::default());
         let header =
             parse("# ---\n# description: x\n# output: {head: 5, tail: 20}\n# ---\n").unwrap();
-        assert_eq!(header.output.head, NonZeroUsize::new(5));
-        assert_eq!(header.output.tail, NonZeroUsize::new(20));
+        assert_eq!(header.output.trim.head, NonZeroUsize::new(5));
+        assert_eq!(header.output.trim.tail, NonZeroUsize::new(20));
+        assert_eq!(header.output.shown, Shown::All);
         let header = parse("# ---\n# description: x\n# output:\n#   tail: 3\n# ---\n").unwrap();
-        assert_eq!(header.output.head, None);
-        assert_eq!(header.output.tail, NonZeroUsize::new(3));
+        assert_eq!(header.output.trim.head, None);
+        assert_eq!(header.output.trim.tail, NonZeroUsize::new(3));
+    }
+
+    #[test]
+    fn output_summary() {
+        let header = parse("# ---\n# description: x\n# output: summary\n# ---\n").unwrap();
+        assert_eq!(header.output.shown, Shown::Marked);
+        assert_eq!(header.output.trim, Trim::default());
+    }
+
+    #[test]
+    fn reserved_names() {
+        for name in RESERVED_NAMES {
+            let error = spec_error(&format!("{name}:\n  optional: true"));
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "arg `{name}`: reserved name, canif sets `CANIF_{}` itself",
+                    name.to_uppercase()
+                )
+            );
+        }
     }
 
     #[test]
@@ -873,11 +934,13 @@ cargo test -p \"$CANIF_CRATE\" ${CANIF_RELEASE:+--release} -- \"${CANIF_FILTER:-
                 "{output}: {result:?}"
             );
         }
-        for output in ["{head: abc}", "{lines: 3}", "5"] {
+        for output in ["{head: abc}", "{lines: 3}", "5", "brief"] {
             let source = format!("# ---\n# description: x\n# output: {output}\n# ---\n");
+            let result = parse(&source);
             assert!(
-                matches!(parse(&source), Err(HeaderError::Yaml(_))),
-                "{output}"
+                matches!(&result, Err(HeaderError::Yaml(error))
+                    if error.to_string().contains("must be `summary` or")),
+                "{output}: {result:?}"
             );
         }
     }

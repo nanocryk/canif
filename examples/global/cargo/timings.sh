@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ---
 # description: Build with --timings and list the slowest crates, plus the path to cargo's HTML report
+# output: summary
 # args:
 #   package:
 #     pattern: '[A-Za-z0-9_-]+'
@@ -36,7 +37,7 @@ report="$target_dir/cargo-timings/cargo-timing.html"
 
 # The report embeds every unit as `const UNIT_DATA = [...];`; `duration` covers the unit's
 # whole compile, link included, `rmeta_time` the part before codegen.
-CANIF_REPORT="$report" "$python" - <<'EOF'
+CANIF_REPORT="$report" "$python" - <<'EOF' | show
 import json, os, re
 
 report = os.environ["CANIF_REPORT"]

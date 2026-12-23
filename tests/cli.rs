@@ -630,12 +630,14 @@ fn log_files(fixture: &Fixture) -> Vec<PathBuf> {
     paths
 }
 
-/// The stderr after the `canif: log <path>` line canif prints first, checked to be there.
-fn script_stderr(output: &Output) -> String {
-    let text = stderr(output);
-    let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
-    assert!(first.starts_with("canif: log "), "{text:?}");
-    rest.to_owned()
+/// The path from the only `canif: log <path>` line of the stderr.
+fn announced_log_path(stderr_text: &str) -> PathBuf {
+    let mut paths = stderr_text
+        .lines()
+        .filter_map(|line| line.strip_prefix("canif: log "));
+    let path = paths.next().unwrap_or_else(|| panic!("{stderr_text:?}"));
+    assert_eq!(paths.next(), None, "{stderr_text:?}");
+    PathBuf::from(path)
 }
 
 /// The log lines without their elapsed-time prefix, before the closing exit line checked against `code`.
@@ -690,7 +692,7 @@ fn untrimmed_output_is_unchanged_and_logged() {
     let output = fixture.canif(&["run", "count", "3"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), numbered(1..=3));
-    assert!(script_stderr(&output).is_empty(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
 
     let output = fixture.canif(&["run", "partial"]);
     assert_eq!(output.stdout, b"a\n\xff\nb");
@@ -726,14 +728,11 @@ fn header_tail_trims_and_prints_the_log_path() {
     let name = log.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.ends_with("-sub_count.log"), "{name}");
     assert_eq!(read_log_body(&log, 0), numbered(1..=20));
-    assert_eq!(
-        stderr(&output).lines().next(),
-        Some(format!("canif: log {}", log.display()).as_str())
-    );
+    assert_eq!(stderr(&output).lines().count(), 1, "{}", stderr(&output));
 
     let output = fixture.canif(&["run", "sub/count", "3"]);
     assert_eq!(stdout(&output), numbered(1..=3));
-    assert!(script_stderr(&output).is_empty(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]
@@ -752,7 +751,7 @@ fn cli_head_overrides_header_and_keeps_its_tail() {
 
     let output = fixture.canif(&["run", "--head", "3", "--tail", "4", "count", "6"]);
     assert_eq!(stdout(&output), numbered(1..=6));
-    assert!(script_stderr(&output).is_empty(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]
@@ -808,7 +807,140 @@ fn stderr_lines_stay_on_stderr() {
 
     let output = fixture.canif(&["run", "--head", "4", "mixed"]);
     assert_eq!(stdout(&output), "out1\nout2\n");
-    assert_eq!(script_stderr(&output), "err1\nerr2\n");
+    let err = stderr(&output);
+    let log = announced_log_path(&err);
+    assert_eq!(err, format!("err1\nerr2\ncanif: log {}\n", log.display()));
+}
+
+/// Runs a script made of `body` under an `output: summary` header.
+fn run_summary(fixture: &Fixture, body: &str, options: &[&str]) -> Output {
+    fixture.write(
+        ".canif/sum.sh",
+        &format!("# ---\n# description: x\n# output: summary\n# ---\nset -u\n{body}"),
+    );
+    let mut args = vec!["run"];
+    args.extend(options);
+    args.push("sum");
+    fixture.canif(&args)
+}
+
+#[test]
+fn summary_prints_marked_lines_and_logs_all() {
+    let fixture = Fixture::new();
+    let body = "echo raw1
+echo \"$CANIF_SHOW 2 passed\"
+echo raw2 >&2
+printf 'a\\nb\\n' | sed \"s/^/$CANIF_SHOW   /\"
+echo \"  $CANIF_SHOW indented\" | sed 's/@show-[0-9a-f]*/mark/'
+";
+    let output = run_summary(&fixture, body, &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "2 passed\n  a\n  b\n");
+    let err = stderr(&output);
+    let log = announced_log_path(&err);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    let mut logged: Vec<String> = read_log_body(&log, 0).lines().map(str::to_owned).collect();
+    logged.sort();
+    assert_eq!(
+        logged,
+        ["  a", "  b", "  mark indented", "2 passed", "raw1", "raw2"]
+    );
+}
+
+#[test]
+fn summary_trim_options_count_shown_lines() {
+    let fixture = Fixture::new();
+    let body = "for i in 1 2 3; do echo raw; echo \"$CANIF_SHOW line $i\"; done\n";
+    let output = run_summary(&fixture, body, &["--tail", "1"]);
+    assert_eq!(stdout(&output), "line 3\n");
+    trimmed_log_path(&stderr(&output), 2, 3);
+}
+
+#[test]
+fn summary_script_dying_before_its_summary_prints_the_last_lines() {
+    let fixture = Fixture::new();
+    let body = "echo early
+echo \"$CANIF_SHOW == build\"
+for i in $(seq 1 25); do echo \"raw $i\"; done
+exit 4
+";
+    let output = run_summary(&fixture, body, &[]);
+    assert_eq!(output.status.code(), Some(4));
+    let mut expected = "== build\n".to_owned();
+    expected.extend((6..=25).map(|index| format!("raw {index}\n")));
+    assert_eq!(stdout(&output), expected);
+    let err = stderr(&output);
+    announced_log_path(&err);
+    assert!(
+        err.ends_with("canif: exited 4, last 20 log lines:\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn summary_script_failing_after_its_summary_prints_nothing_more() {
+    let fixture = Fixture::new();
+    let body = "echo raw\necho \"$CANIF_SHOW 1 failed\"\nexit 1\n";
+    let output = run_summary(&fixture, body, &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "1 failed\n");
+    let err = stderr(&output);
+    announced_log_path(&err);
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
+#[test]
+fn marker_is_removed_without_a_summary_header_and_empty_when_raw() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/mark.sh",
+        "# ---\n# description: x\n# ---\nset -u\necho plain\necho \"$CANIF_SHOW marked\"\n",
+    );
+    let output = fixture.canif(&["run", "mark"]);
+    assert_eq!(stdout(&output), "plain\nmarked\n");
+    assert_eq!(stderr(&output), "");
+    assert_eq!(read_log_body(&log_files(&fixture)[0], 0), "plain\nmarked\n");
+
+    let output = fixture.canif(&["run", "--raw", "mark"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "plain\n marked\n");
+}
+
+#[test]
+fn failed_run_prints_its_log_path_last() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/fail.sh",
+        "# ---\n# description: x\n# ---\necho out\necho err >&2\nexit 7\n",
+    );
+    let output = fixture.canif(&["run", "fail"]);
+    assert_eq!(output.status.code(), Some(7));
+    assert_eq!(stdout(&output), "out\n");
+    let err = stderr(&output);
+    let log = announced_log_path(&err);
+    assert_eq!(err, format!("err\ncanif: log {}\n", log.display()));
+}
+
+/// Without `PYTHONUNBUFFERED`, the child process's line would come first.
+#[test]
+fn python_output_keeps_its_order() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/order.py",
+        "# ---\n# description: x\n# ---\nimport subprocess, sys\nprint(\"first\")\nsubprocess.run([sys.executable, \"-c\", \"print('second')\"])\n",
+    );
+    let output = fixture
+        .command(&["run", "order"])
+        .env_remove("PYTHONUNBUFFERED")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output).replace("\r\n", "\n"),
+        "first\nsecond\n",
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -825,7 +957,7 @@ fn run_keeps_the_newest_50_logs() {
     write(&logs_dir(&fixture), "keep.txt", "not a log\n");
     let output = fixture.canif(&["run", "count", "1"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(script_stderr(&output).is_empty(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
     let logs = log_files(&fixture);
     assert_eq!(logs.len(), 51);
     assert!(logs.contains(&logs_dir(&fixture).join("keep.txt")));
@@ -884,6 +1016,13 @@ arg lines: int, required
     assert_eq!(stdout(&output), expected);
     let output = fixture.canif(&["show", "tail"]);
     assert!(stdout(&output).contains("\noutput: tail 3\n"));
+
+    fixture.write(
+        ".canif/summary.sh",
+        &COUNT.replace("# args:", "# output: summary\n# args:"),
+    );
+    let output = fixture.canif(&["show", "summary"]);
+    assert!(stdout(&output).contains("\noutput: summary\n"));
 }
 
 #[test]
@@ -1119,7 +1258,7 @@ fn unwritable_miss_log_only_warns() {
 
     let output = fixture.canif(&["run", "greet"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert!(script_stderr(&output).is_empty(), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]

@@ -1,16 +1,24 @@
 use std::collections::VecDeque;
 use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const LOGS_DIR: &str = ".logs";
 /// After the script exits, output stops being relayed once no line arrives for this long.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(100);
+/// A run this long gets its log path printed, so it can be followed.
+const PATH_AFTER: Duration = Duration::from_secs(10);
+/// What is printed of the unmarked lines when a summary script dies before its summary.
+const CRASH_TRIM: Trim = Trim {
+    head: None,
+    tail: NonZeroUsize::new(20),
+};
 const KEPT_LOGS: usize = 50;
 const LOG_EXTENSION: &str = "log";
 
@@ -31,12 +39,43 @@ impl Trim {
     }
 }
 
+/// Which lines are printed; the log gets them all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shown {
+    #[default]
+    All,
+    /// `output: summary`: only the lines starting with the [`Marker`].
+    Marked,
+}
+
+/// Starts the lines a script wants printed. Random per run, so a tool's output cannot carry it by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marker(String);
+
+impl Marker {
+    pub fn random() -> Self {
+        let random = RandomState::new().build_hasher().finish() >> 32;
+        Self(format!("@show-{random:08x}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The line without the marker and one space after it, `None` when it has no marker.
+    fn strip<'line>(&self, line: &'line [u8]) -> Option<&'line [u8]> {
+        let rest = line.strip_prefix(self.0.as_bytes())?;
+        Some(rest.strip_prefix(b" ").unwrap_or(rest))
+    }
+}
+
 /// How the script's output reaches the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery<'dir> {
     /// Piped through canif, trimmed and logged.
     Relayed {
         trim: Trim,
+        shown: Shown,
         logs_dir: Option<&'dir Path>,
     },
     /// The script inherits canif's streams: no trim, no log.
@@ -112,11 +151,40 @@ enum Message {
     Exited(io::Result<ExitStatus>),
 }
 
+/// When the log path gets its own line, at most once per run.
+struct PathNotice {
+    /// Time since the start at which to print it, `None` once settled.
+    due: Option<Duration>,
+}
+
+impl PathNotice {
+    fn new(shown: Shown) -> Self {
+        Self {
+            due: Some(match shown {
+                Shown::All => PATH_AFTER,
+                Shown::Marked => Duration::ZERO,
+            }),
+        }
+    }
+
+    /// How long until the path is due, `None` when it no longer is.
+    fn wait(&self, elapsed: Duration) -> Option<Duration> {
+        self.due.map(|due| due.saturating_sub(elapsed))
+    }
+
+    /// Returns whether the path still had to be printed.
+    fn settle(&mut self) -> bool {
+        self.due.take().is_some()
+    }
+}
+
 /// Relays the child's piped output to canif's own streams, trimmed, and logs all of it.
 /// Returns once the child exited and its output drained.
 pub fn relay(
     mut child: Child,
     trim: Trim,
+    shown: Shown,
+    marker: &Marker,
     logs_dir: Option<&Path>,
     script_name: &str,
 ) -> io::Result<ExitStatus> {
@@ -133,31 +201,50 @@ pub fn relay(
     let started = Instant::now();
     let mut log = Log::open(logs_dir, script_name, started);
     let mut console = Console::default();
-    if let Some(path) = log.path() {
-        console.notice(&format!("canif: log {}", path.display()));
-    }
+    let mut path_notice = PathNotice::new(shown);
     let mut trimmer = Trimmer::new(trim);
+    let mut unshown = Trimmer::new(CRASH_TRIM);
     let mut exit = None;
     loop {
         // Background processes can inherit the pipes and keep them open past the script's exit.
-        let message = match exit {
-            None => receiver.recv().ok(),
-            Some(_) => receiver.recv_timeout(DRAIN_AFTER_EXIT).ok(),
+        let timeout = match exit {
+            None => path_notice.wait(started.elapsed()),
+            Some(_) => Some(DRAIN_AFTER_EXIT),
+        };
+        if exit.is_none() && timeout == Some(Duration::ZERO) {
+            path_notice.settle();
+            if let Some(path) = log.path() {
+                console.log_path(path);
+            }
+            continue;
+        }
+        let message = match timeout {
+            None => receiver.recv().map_err(RecvTimeoutError::from),
+            Some(timeout) => receiver.recv_timeout(timeout),
         };
         match message {
-            Some(Message::Line(stream, line)) => {
-                log.write_line(&line);
-                if let Some(line) = trimmer.push((stream, line)) {
-                    console.write(line.0, &line.1);
+            Ok(Message::Line(stream, line)) => {
+                let marked = marker.strip(&line);
+                let text = marked.unwrap_or(&line);
+                log.write_line(text);
+                if shown == Shown::Marked && marked.is_none() {
+                    unshown.push((stream, line));
+                    continue;
+                }
+                unshown = Trimmer::new(CRASH_TRIM);
+                if let Some((stream, text)) = trimmer.push((stream, text.to_vec())) {
+                    console.write(stream, &text);
                 }
             }
-            Some(Message::Exited(result)) => exit = Some(result),
-            None => break,
+            Ok(Message::Exited(result)) => exit = Some(result),
+            Err(RecvTimeoutError::Timeout) if exit.is_none() => {}
+            Err(_) => break,
         }
     }
     if let Some(result) = &exit {
         log.write_line(exit_line(result, started.elapsed()).as_bytes());
     }
+    let failed = !matches!(&exit, Some(Ok(status)) if status.success());
     let log_path = log.finish();
     let trimmed = trimmer.finish();
     if trimmed.dropped > 0 {
@@ -173,6 +260,24 @@ pub fn relay(
     for (stream, line) in trimmed.tail {
         console.write(stream, &line);
     }
+    let last_lines = unshown.finish().tail;
+    if failed && !last_lines.is_empty() {
+        let outcome = exit.as_ref().map_or_else(|| "failed".to_owned(), outcome);
+        console.notice(&format!(
+            "canif: {outcome}, last {} log lines:",
+            last_lines.len()
+        ));
+        for (stream, line) in last_lines {
+            console.write(stream, &line);
+        }
+    }
+    if failed
+        && trimmed.dropped == 0
+        && path_notice.settle()
+        && let Some(path) = &log_path
+    {
+        console.log_path(path);
+    }
     if let Some(dir) = logs_dir {
         log.prune(dir);
     }
@@ -180,15 +285,22 @@ pub fn relay(
     exit.unwrap_or_else(|| Err(io::Error::other("script exit status lost")))
 }
 
-fn exit_line(result: &io::Result<ExitStatus>, elapsed: Duration) -> String {
-    let outcome = match result {
+fn outcome(result: &io::Result<ExitStatus>) -> String {
+    match result {
         Ok(status) => match status.code() {
             Some(code) => format!("exited {code}"),
             None => "killed by a signal".to_owned(),
         },
         Err(error) => format!("lost its exit status ({error})"),
-    };
-    format!("canif: {outcome} after {:.1}s\n", elapsed.as_secs_f64())
+    }
+}
+
+fn exit_line(result: &io::Result<ExitStatus>, elapsed: Duration) -> String {
+    format!(
+        "canif: {} after {:.1}s\n",
+        outcome(result),
+        elapsed.as_secs_f64()
+    )
 }
 
 /// Not joined: after the script exits, a reader may block on a pipe a background process holds.
@@ -233,6 +345,10 @@ impl Console {
                 }
             }
         }
+    }
+
+    fn log_path(&mut self, path: &Path) {
+        self.notice(&format!("canif: log {}", path.display()));
     }
 
     fn notice(&mut self, text: &str) {
@@ -436,6 +552,44 @@ mod tests {
         assert_eq!(header.overridden_by(trim(0, 9)), trim(3, 9));
         assert_eq!(header.overridden_by(trim(1, 0)), trim(1, 4));
         assert_eq!(Trim::default().overridden_by(trim(2, 0)), trim(2, 0));
+    }
+
+    #[test]
+    fn marker_is_removed_with_one_space_at_the_start_only() {
+        let marker = Marker("@show-0011aabb".to_owned());
+        let strip = |line: &'static [u8]| marker.strip(line);
+        assert_eq!(strip(b"@show-0011aabb done\n"), Some(&b"done\n"[..]));
+        assert_eq!(
+            strip(b"@show-0011aabb   padded\n"),
+            Some(&b"  padded\n"[..])
+        );
+        assert_eq!(strip(b"@show-0011aabb\n"), Some(&b"\n"[..]));
+        assert_eq!(strip(b" @show-0011aabb done\n"), None);
+        assert_eq!(strip(b"@show-ffffffff done\n"), None);
+    }
+
+    #[test]
+    fn markers_differ_and_stay_literal_in_sed_and_shells() {
+        let marker = Marker::random();
+        assert_ne!(marker, Marker::random());
+        let digits = marker.as_str().strip_prefix("@show-").unwrap();
+        assert_eq!(digits.len(), 8);
+        assert!(digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn path_is_due_at_once_for_a_summary_and_later_otherwise() {
+        let summary = PathNotice::new(Shown::Marked);
+        assert_eq!(summary.wait(Duration::ZERO), Some(Duration::ZERO));
+
+        let mut notice = PathNotice::new(Shown::All);
+        assert_eq!(notice.wait(Duration::ZERO), Some(PATH_AFTER));
+        let short = Duration::from_secs(4);
+        assert_eq!(notice.wait(short), Some(PATH_AFTER - short));
+        assert_eq!(notice.wait(PATH_AFTER * 2), Some(Duration::ZERO));
+        assert!(notice.settle());
+        assert_eq!(notice.wait(PATH_AFTER * 2), None);
+        assert!(!notice.settle());
     }
 
     fn lines_of(bytes: &[u8]) -> Vec<Vec<u8>> {

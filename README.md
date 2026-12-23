@@ -124,9 +124,9 @@ canif validates arguments; it does not sandbox scripts. An allowlisted `canif au
 
 - **Options**: `optional: true`, `named: true`, `many: true`, `default: <value>`, `help: ...`. Required args are positional, optional ones named (`--name value` or `--name=value`). One `many` arg at most, the last positional; shell globs expand into it.
 - **Values**: rejected if they start with `-` (except ints), or contain a newline, carriage return or NUL.
-- **Environment**: `CANIF_<NAME>` per arg (`dry-run` is `CANIF_DRY_RUN`), flags `1` or unset. `CANIF_DIR` is the `.canif/` holding the script, `CANIF_PROJECT` its parent. The script runs in the caller's cwd and its exit code is canif's.
+- **Environment**: `CANIF_<NAME>` per arg (`dry-run` is `CANIF_DRY_RUN`), flags `1` or unset. `CANIF_DIR` is the `.canif/` holding the script, `CANIF_PROJECT` its parent, `CANIF_SHOW` the marker of the lines to print. The script runs in the caller's cwd and its exit code is canif's.
 - **`risky: true`**: `canif auto` refuses the script, so it only runs through `canif run`. Use it for deploys, deletions, anything hard to undo.
-- **`output: {head: <n>, tail: <n>}`**: default trimming of the script's output, see [Output](#output).
+- **`output: summary`**: only the lines the script marks are printed, the log keeps them all. **`output: {head: <n>, tail: <n>}`**: default trimming. See [Output](#output).
 
 Run `canif check` after writing a script.
 
@@ -136,7 +136,8 @@ Run `canif check` after writing a script.
 - `--head` / `--tail` go before the script name (`canif auto --tail 80 cargo/test core`) and replace the header's value for that key. Everything after the name goes to the script.
 - `head` lines print live; `tail` lines print when the script exits. When both are set and the output fits, everything prints once.
 - Every run's full output is logged to `~/.canif/.logs/<unix-millis>-<pid>-<name>.log` (`/` in the name becomes `_`), written line by line as it arrives. Each logged line starts with the time since the script started (`[  123.4s] `), so slow steps stand out; the console shows lines unchanged. The newest 50 logs are kept.
-- canif prints `canif: log <path>` to stderr before the script starts, so an agent can read the log of a run still in progress. When the script ends, canif appends `canif: exited <code> after <seconds>s` to the log: a log without it belongs to a run still going (or killed).
+- With `output: summary` in the header, only the lines starting with `$CANIF_SHOW` are printed, without that marker. The rest stays in the log: a script lets `cargo test 2>&1 | tee "$raw"` run, then prints `echo "$CANIF_SHOW 433 passed"`. If it fails before its summary, canif prints the last 20 raw lines. `canif guide` has the Python and JavaScript lines.
+- canif prints `canif: log <path>` to stderr when the log is worth reading: before an `output: summary` script starts, once any other script has run for 10 seconds, or at the end when it failed. When the script ends, canif appends `canif: exited <code> after <seconds>s` to the log: a log without it belongs to a run still going (or killed).
 - `canif run --raw` is for humans: the script gets the terminal directly (colors, progress bars, prompts), with no trimming and no log.
 - When lines were dropped, canif prints `canif: output trimmed (<dropped> of <total> lines), full log: <path>` to stderr where the gap is, so the agent reads the log instead of re-running. A log that cannot be written prints one warning and never fails the run.
 
@@ -171,7 +172,7 @@ git/loc [--exclude <exclude>] [--top <top>=60] lines per tracked file, then the 
 git/prune-merged [--into <into>] [--dry-run]   risky: delete local branches merged into the default branch
 ```
 
-The cargo scripts keep cargo's full output in a temp file, timestamped like canif's logs, and print its path first, so a long build can be followed while it runs. Shared helpers live in `_lib/cargo.sh`. `cargo/timings` also needs Python.
+The cargo scripts use `output: summary`: cargo's raw output goes to canif's log, so a long build can be followed while it runs. Shared helpers live in `_lib/cargo.sh`. `cargo/timings` also needs Python.
 
 This repo's own [`.canif/`](.canif) holds the project scripts used to develop canif:
 

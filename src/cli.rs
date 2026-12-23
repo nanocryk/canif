@@ -9,7 +9,7 @@ use crate::discovery::{self, Discovery, DiscoveryError, Script};
 use crate::exec::{self, ExecError};
 use crate::header::{self, ArgKind, ArgSpec, Arity, Header, HeaderError, Presence, Risk};
 use crate::misses;
-use crate::output::{Delivery, LOGS_DIR, Trim};
+use crate::output::{Delivery, LOGS_DIR, Shown, Trim};
 use crate::suggest;
 use crate::usage;
 
@@ -233,10 +233,11 @@ fn run_script(
     let logs_dir = home.map(|home| home.join(discovery::DIR_NAME).join(LOGS_DIR));
     let delivery = match streams {
         Streams::Relayed => Delivery::Relayed {
-            trim: header.output.overridden_by(Trim {
+            trim: header.output.trim.overridden_by(Trim {
                 head: invocation.head,
                 tail: invocation.tail,
             }),
+            shown: header.output.shown,
             logs_dir: logs_dir.as_deref(),
         },
         Streams::Raw => Delivery::Raw,
@@ -417,12 +418,16 @@ fn show(script: &Script, header: &Header) -> String {
     if header.risk == Risk::Risky {
         lines.push("risky: true".to_owned());
     }
-    let trim_parts: Vec<String> = [("head", header.output.head), ("tail", header.output.tail)]
+    let trim = header.output.trim;
+    let mut output_parts: Vec<String> = [("head", trim.head), ("tail", trim.tail)]
         .into_iter()
         .filter_map(|(key, count)| count.map(|count| format!("{key} {count}")))
         .collect();
-    if !trim_parts.is_empty() {
-        lines.push(format!("output: {}", trim_parts.join(", ")));
+    if header.output.shown == Shown::Marked {
+        output_parts.push(header::SUMMARY.to_owned());
+    }
+    if !output_parts.is_empty() {
+        lines.push(format!("output: {}", output_parts.join(", ")));
     }
     for (name, spec) in &header.args {
         lines.push(format!("arg {name}: {}", arg_details(spec)));

@@ -2,6 +2,7 @@
 # ---
 # description: Install the canif binary from this repo into ~/.cargo/bin (cargo install --locked)
 # risky: true
+# output: {tail: 5}
 # ---
 set -uo pipefail
 cd "$CANIF_PROJECT"
@@ -13,8 +14,8 @@ if [[ -n $bin && $bin == *.exe ]]; then
   rm -f "$bin.old" 2>/dev/null
   mv -f "$bin" "$bin.old" || exit $?
 fi
-cargo install --path . --locked 2>&1 | tail -5
-code=${PIPESTATUS[0]}
+cargo install --path . --locked
+code=$?
 if [[ $code -ne 0 && -n $bin && ! -e $bin && -e $bin.old ]]; then
   mv "$bin.old" "$bin"
 fi
