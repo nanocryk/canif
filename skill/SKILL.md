@@ -6,7 +6,7 @@ description: Use canif scripts instead of ad-hoc shell commands. TRIGGER before 
 `canif auto` is allowlisted: it runs reviewed scripts without a permission prompt. Ad-hoc commands prompt the user.
 
 - Before an ad-hoc command, run `canif list <terms>` (terms match script names and descriptions, any term). Plain `canif list` to see everything.
-- Each line is a usage line: `<name> <required> [--optional <value>] [--flag]  # description`. Choices show inline as `<arg:a|b>`. `canif show <name>` gives patterns, int ranges and help.
+- Each line is a usage line: `<name> <required> [--optional <value>] [--flag]  # description`. Choices show inline as `<arg:a|b>`. `canif show <name>` (or `canif auto <name> --help`) gives patterns, int ranges and help.
 - Call `canif auto <name> <args>` exactly as the usage line says. Required args positional, optional ones `--name value`. A trailing `<arg>...` takes several values; shell globs are fine there.
 - A description starting with `[risky]` marks a script `canif auto` refuses: call it with `canif run <name> <args>`, which prompts the user every time.
 - A validation error prints the broken rule and the usage line: fix the call and retry once. Values may not start with `-` (except ints) or contain newlines.

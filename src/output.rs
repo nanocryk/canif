@@ -62,11 +62,36 @@ impl Marker {
         &self.0
     }
 
-    /// The line without the marker and one space after it, `None` when it has no marker.
-    fn strip<'line>(&self, line: &'line [u8]) -> Option<&'line [u8]> {
-        let rest = line.strip_prefix(self.0.as_bytes())?;
-        Some(rest.strip_prefix(b" ").unwrap_or(rest))
+    /// Cuts the line at the marker, removed with one space after it.
+    fn split<'line>(&self, stream: Stream, line: &'line [u8]) -> Split<'line> {
+        let marker = self.0.as_bytes();
+        let position = match stream {
+            // Raw output without a final newline ends up before the marker.
+            Stream::Stdout => line
+                .windows(marker.len())
+                .position(|window| window == marker),
+            // `set -x` traces marked commands here, with the marker inside the line.
+            Stream::Stderr => line.starts_with(marker).then_some(0),
+        };
+        let Some(position) = position else {
+            return Split {
+                raw: line,
+                marked: None,
+            };
+        };
+        let rest = &line[position + marker.len()..];
+        Split {
+            raw: &line[..position],
+            marked: Some(rest.strip_prefix(b" ").unwrap_or(rest)),
+        }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Split<'line> {
+    /// What comes before the marker: the whole line without one, often empty with one.
+    raw: &'line [u8],
+    marked: Option<&'line [u8]>,
 }
 
 /// How the script's output reaches the caller.
@@ -224,16 +249,27 @@ pub fn relay(
         };
         match message {
             Ok(Message::Line(stream, line)) => {
-                let marked = marker.strip(&line);
-                let text = marked.unwrap_or(&line);
-                log.write_line(text);
-                if shown == Shown::Marked && marked.is_none() {
-                    unshown.push((stream, line));
-                    continue;
+                let Split { raw, marked } = marker.split(stream, &line);
+                if !raw.is_empty() {
+                    log.write_line(raw);
+                    let raw = (stream, raw.to_vec());
+                    let printed = match shown {
+                        Shown::All => trimmer.push(raw),
+                        Shown::Marked => {
+                            unshown.push(raw);
+                            None
+                        }
+                    };
+                    if let Some((stream, text)) = printed {
+                        console.write(stream, &text);
+                    }
                 }
-                unshown = Trimmer::new(CRASH_TRIM);
-                if let Some((stream, text)) = trimmer.push((stream, text.to_vec())) {
-                    console.write(stream, &text);
+                if let Some(text) = marked {
+                    log.write_line(text);
+                    unshown = Trimmer::new(CRASH_TRIM);
+                    if let Some((stream, text)) = trimmer.push((stream, text.to_vec())) {
+                        console.write(stream, &text);
+                    }
                 }
             }
             Ok(Message::Exited(result)) => exit = Some(result),
@@ -555,17 +591,41 @@ mod tests {
     }
 
     #[test]
-    fn marker_is_removed_with_one_space_at_the_start_only() {
+    fn marker_is_removed_with_one_space() {
         let marker = Marker("@show-0011aabb".to_owned());
-        let strip = |line: &'static [u8]| marker.strip(line);
-        assert_eq!(strip(b"@show-0011aabb done\n"), Some(&b"done\n"[..]));
+        for stream in [Stream::Stdout, Stream::Stderr] {
+            for (line, expected) in [
+                (&b"@show-0011aabb done\n"[..], Some(&b"done\n"[..])),
+                (b"@show-0011aabb   padded\n", Some(b"  padded\n")),
+                (b"@show-0011aabb\n", Some(b"\n")),
+                (b"@show-ffffffff done\n", None),
+                (b"short\n", None),
+            ] {
+                let raw = if expected.is_some() { b"" } else { line };
+                let marked = expected;
+                assert_eq!(marker.split(stream, line), Split { raw, marked });
+            }
+        }
+    }
+
+    #[test]
+    fn marker_inside_a_line_counts_on_stdout_only() {
+        let marker = Marker("@show-0011aabb".to_owned());
+        let line = b"raw @show-0011aabb done\n";
         assert_eq!(
-            strip(b"@show-0011aabb   padded\n"),
-            Some(&b"  padded\n"[..])
+            marker.split(Stream::Stdout, line),
+            Split {
+                raw: b"raw ",
+                marked: Some(b"done\n"),
+            }
         );
-        assert_eq!(strip(b"@show-0011aabb\n"), Some(&b"\n"[..]));
-        assert_eq!(strip(b" @show-0011aabb done\n"), None);
-        assert_eq!(strip(b"@show-ffffffff done\n"), None);
+        assert_eq!(
+            marker.split(Stream::Stderr, line),
+            Split {
+                raw: line,
+                marked: None,
+            }
+        );
     }
 
     #[test]

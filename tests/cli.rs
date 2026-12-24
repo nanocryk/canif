@@ -368,6 +368,57 @@ fn check_success() {
 }
 
 #[test]
+fn check_warns_about_patterns_listing_words() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/words.sh",
+        "# ---\n# description: x\n# args:\n#   mode:\n#     pattern: fast|slow\n#   dump:\n#     pattern: dump\n#     optional: true\n#   name:\n#     pattern: '[a-z]+'\n#     optional: true\n# ---\n",
+    );
+    let output = fixture.canif(&["check"]);
+    assert_eq!(output.status.code(), Some(0));
+    let path = fixture.canif_dir().join("words.sh");
+    let path = path.display();
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "warning: {path}: arg `mode`: pattern only lists words, use `choices: [fast, slow]` to show them in the usage line
+warning: {path}: arg `dump`: pattern only accepts `dump`, use `type: flag`
+1 script OK
+"
+        )
+    );
+}
+
+#[test]
+fn help_after_the_name_prints_what_show_prints() {
+    let fixture = risky_fixture();
+    fixture.write(".canif/echo/all.sh", ECHO_ALL);
+    for (name, args) in [
+        ("echo/all", &["auto", "echo/all", "--help"][..]),
+        ("echo/all", &["run", "echo/all", "nope", "--help"]),
+        ("deploy/prod", &["auto", "deploy/prod", "--help"]),
+    ] {
+        let output = fixture.canif(args);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(output.stdout, fixture.canif(&["show", name]).stdout);
+        assert_eq!(stderr(&output), "");
+    }
+    assert!(!misses_path(&fixture).exists());
+    assert!(!logs_dir(&fixture).exists());
+}
+
+#[test]
+fn a_declared_help_arg_reaches_the_script() {
+    let fixture = Fixture::new();
+    fixture.write(
+        ".canif/own.sh",
+        "# ---\n# description: x\n# args:\n#   help:\n#     type: flag\n# ---\necho \"help=$CANIF_HELP\"\n",
+    );
+    let output = fixture.canif(&["run", "own", "--help"]);
+    assert_eq!(stdout(&output), "help=1\n", "{}", stderr(&output));
+}
+
+#[test]
 fn check_failure() {
     let fixture = Fixture::new();
     fixture.write(".canif/ok.sh", GREET);
@@ -848,6 +899,27 @@ echo \"  $CANIF_SHOW indented\" | sed 's/@show-[0-9a-f]*/mark/'
 }
 
 #[test]
+fn summary_after_unterminated_raw_output_is_printed() {
+    let fixture = Fixture::new();
+    let body = "printf 'raw 100%%'\necho \"$CANIF_SHOW 5 passed\"\n";
+    let output = run_summary(&fixture, body, &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "5 passed\n");
+    let log = announced_log_path(&stderr(&output));
+    assert_eq!(read_log_body(&log, 0), "raw 100%\n5 passed\n");
+}
+
+#[test]
+fn shell_trace_of_a_marked_line_is_not_printed() {
+    let fixture = Fixture::new();
+    let body = "set -x\necho \"$CANIF_SHOW 5 passed\"\n";
+    let output = run_summary(&fixture, body, &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "5 passed\n");
+    assert_eq!(stderr(&output).lines().count(), 1, "{}", stderr(&output));
+}
+
+#[test]
 fn summary_trim_options_count_shown_lines() {
     let fixture = Fixture::new();
     let body = "for i in 1 2 3; do echo raw; echo \"$CANIF_SHOW line $i\"; done\n";
@@ -1233,6 +1305,19 @@ fn misses_groups_by_name() {
 3  cargo/tets
      3  unknown script
 "
+    );
+
+    let output = fixture.canif(&["misses", "TETS"]);
+    assert_eq!(stdout(&output), "3  cargo/tets\n     3  unknown script\n");
+    let output = fixture.canif(&["misses", "tets", "--since", "9999-01-01"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "no miss matches\n");
+    let output = fixture.canif(&["misses", "--since", "yesterday"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("expected a date like 2026-09-24"),
+        "{}",
+        stderr(&output)
     );
 }
 

@@ -60,7 +60,7 @@ Allow canif in Claude Code, in `~/.claude/settings.json` (or a project's `.claud
       "Bash(canif show *)",
       "Bash(canif check)",
       "Bash(canif guide)",
-      "Bash(canif misses)"
+      "Bash(canif misses*)"
     ],
     "ask": [
       "Edit(**/.canif/**)",
@@ -86,13 +86,16 @@ Then write your own scripts: `canif guide` prints the authoring reference.
 ```
 canif list [terms...]   scripts with usage lines, filtered by name/description,
                         then the scripts shadowed by a nearer .canif
-canif show <name>       full arg rules and source path
+canif show <name>       full arg rules and source path, also printed by
+                        `canif auto <name> --help`
 canif auto [--head <n>] [--tail <n>] <name> ...
                         validate, then run; refuses `risky: true` scripts
 canif run [--head <n>] [--tail <n>] [--raw] <name> ...
                         same, for any script; --raw attaches it to the terminal
-canif misses            unknown names and validation failures, grouped by script name
-canif check             validate every header and config, report conflicts and stray files
+canif misses [terms...] [--since <YYYY-MM-DD>]
+                        unknown names and validation failures, grouped by script name
+canif check             validate every header and config, report conflicts, stray files
+                        and patterns that should be `choices` or a flag
 canif guide             script authoring reference (header format, arg kinds, env, config)
 ```
 
@@ -153,7 +156,7 @@ Every `canif auto` / `canif run` call with an unknown script name or an invalid 
      1  arg `crate`: `nope` is not one of core|cli
 ```
 
-It shows which scripts agents look for and don't find, and which arg rules are too tight.
+It shows which scripts agents look for and don't find, and which arg rules are too tight. After fixing a script, `canif misses cargo/test --since 2026-09-24` leaves out its older misses.
 
 ## Example scripts
 
@@ -165,7 +168,7 @@ cargo/clippy [--package <package>] [--full]    same, warnings denied
 cargo/fmt [--check] [--lint]                   format, or list unformatted files; --lint then runs clippy
 cargo/test [--package <package>] [--filter <filter>]
                                                failures with panic messages, summed totals
-cargo/timings [--package <package>] [--tests] [--top <top>]
+cargo/timings [--package <package>] [--tests] [--top <top>=10]
                                                slowest crates of a build, path to cargo's HTML report
 cargo/verify [--package <package>]             fmt check, clippy, tests; stops at the first failure
 git/loc [--exclude <exclude>] [--top <top>=60] lines per tracked file, then the total

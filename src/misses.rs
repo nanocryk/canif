@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::discovery;
@@ -100,18 +101,75 @@ fn cap(path: &Path, kept: usize) -> io::Result<()> {
     result
 }
 
+/// A UTC day, `YYYY-MM-DD`: sorts as text against the log's timestamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day(String);
+
+#[derive(Debug, thiserror::Error)]
+#[error("expected a date like 2026-09-24")]
+pub struct InvalidDay;
+
+impl FromStr for Day {
+    type Err = InvalidDay;
+
+    fn from_str(text: &str) -> Result<Self, InvalidDay> {
+        let is_shaped = text.len() == 10
+            && text.bytes().enumerate().all(|(index, byte)| match index {
+                4 | 7 => byte == b'-',
+                _ => byte.is_ascii_digit(),
+            });
+        if !is_shaped {
+            return Err(InvalidDay);
+        }
+        let is_real = ("01"..="12").contains(&&text[5..7]) && ("01"..="31").contains(&&text[8..]);
+        is_real.then(|| Self(text.to_owned())).ok_or(InvalidDay)
+    }
+}
+
+/// Which misses a summary counts; the default counts all.
+#[derive(Debug, Default)]
+pub struct Filter {
+    /// Kept when the script name contains any term, whatever the case.
+    pub terms: Vec<String>,
+    pub since: Option<Day>,
+}
+
+impl Filter {
+    fn accepts(&self, miss: &Miss) -> bool {
+        let name = miss.name.to_lowercase();
+        let is_named = self.terms.is_empty()
+            || self
+                .terms
+                .iter()
+                .any(|term| name.contains(&term.to_lowercase()));
+        is_named
+            && self
+                .since
+                .as_ref()
+                .is_none_or(|Day(day)| miss.timestamp.as_str() >= day.as_str())
+    }
+}
+
 /// Per script name, the total then each distinct reason, most frequent first, ties by text.
-pub fn summary(content: &str) -> String {
+pub fn summary(content: &str, filter: &Filter) -> String {
     let mut groups: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut recorded = 0;
     for miss in content.lines().filter_map(Miss::parse) {
+        recorded += 1;
+        if !filter.accepts(&miss) {
+            continue;
+        }
         *groups
             .entry(miss.name)
             .or_default()
             .entry(miss.reason)
             .or_default() += 1;
     }
-    if groups.is_empty() {
+    if recorded == 0 {
         return "no misses recorded\n".to_owned();
+    }
+    if groups.is_empty() {
+        return "no miss matches\n".to_owned();
     }
     let totals = groups
         .iter()
@@ -305,7 +363,7 @@ mod tests {
         }
         content.push_str("malformed\n");
         assert_eq!(
-            summary(&content),
+            summary(&content, &Filter::default()),
             "3  cargo/tets
      3  unknown script
 2  cargo/test
@@ -317,7 +375,65 @@ mod tests {
      1  unknown script
 "
         );
-        assert_eq!(summary(""), "no misses recorded\n");
-        assert_eq!(summary("junk\n"), "no misses recorded\n");
+        for empty in ["", "junk\n"] {
+            assert_eq!(summary(empty, &Filter::default()), "no misses recorded\n");
+        }
+    }
+
+    #[test]
+    fn summary_filters_by_name_and_day() {
+        let content: String = [
+            ("2026-09-23T23:59:59Z", "cargo/test"),
+            ("2026-09-24T00:00:00Z", "cargo/test"),
+            ("2026-09-25T08:00:00Z", "deploy"),
+        ]
+        .into_iter()
+        .map(|(timestamp, name)| {
+            Miss {
+                timestamp: timestamp.to_owned(),
+                ..miss(name, "r")
+            }
+            .to_line()
+        })
+        .collect();
+        let filtered = |terms: &[&str], since: Option<&str>| {
+            let filter = Filter {
+                terms: terms.iter().map(|term| (*term).to_owned()).collect(),
+                since: since.map(|day| day.parse().unwrap()),
+            };
+            summary(&content, &filter)
+        };
+        assert_eq!(
+            filtered(&["CARGO", "zzz"], None),
+            "2  cargo/test\n     2  r\n"
+        );
+        assert_eq!(
+            filtered(&[], Some("2026-09-24")),
+            "1  cargo/test\n     1  r\n1  deploy\n     1  r\n"
+        );
+        assert_eq!(
+            filtered(&["cargo"], Some("2026-09-24")),
+            "1  cargo/test\n     1  r\n"
+        );
+        assert_eq!(
+            filtered(&["cargo"], Some("2026-09-25")),
+            "no miss matches\n"
+        );
+    }
+
+    #[test]
+    fn days_are_checked() {
+        assert!("2026-09-24".parse::<Day>().is_ok());
+        for text in [
+            "",
+            "2026-9-24",
+            "2026-13-01",
+            "2026-00-01",
+            "2026-01-32",
+            "24-09-2026",
+            "2026-09-é",
+        ] {
+            assert!(text.parse::<Day>().is_err(), "{text}");
+        }
     }
 }

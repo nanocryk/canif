@@ -47,7 +47,7 @@ Called as: `canif auto cargo/test core --filter foo --release` (agents, allowlis
 ## Arg kinds (at most one per arg)
 
 - `choices: [a, b]`: one of the values.
-- `pattern: <regex>`: must match the whole value (anchored automatically).
+- `pattern: <regex>`: must match the whole value (anchored automatically). For a list of words, use `choices`: usage lines show them.
 - `type: int`, optional `min` / `max`: integer in range.
 - `type: flag`: bare `--name`, no value. Always optional.
 - none: any text.
@@ -57,7 +57,7 @@ Called as: `canif auto cargo/test core --filter foo --release` (agents, allowlis
 - `optional: true`: passed as `--name value` or `--name=value`.
 - `named: true`: required but passed by name.
 - `many: true`: takes all remaining positional values. Only one, and it must be the last positional.
-- `help: ...`: shown by `canif show`.
+- `help: ...`: shown by `canif show <name>` and `canif auto <name> --help`.
 - `default: <value>`: exported when an optional arg is omitted, shown in the usage line (`[--jobs <jobs>=4]`). Not allowed on required, `many` or flag args. Validated like a call-time value; an invalid default is a header error.
 
 Required args without `named` are positional.
@@ -104,7 +104,7 @@ console.log("raw details");                           // log only
 console.log(process.env.CANIF_SHOW, "433 passed");    // printed
 ```
 
-- The marker counts only at the start of a line, on stdout or stderr. It changes on every run: never write it by hand.
+- Print the marker at the start of a line, on stdout or stderr. After raw stdout output without a final newline, it still counts. It changes on every run: never write it by hand.
 - Do not send a tool's raw output to a private temp file only: it would be missing from the log.
 - A failing script needs no fallback: when it stops before its summary, canif prints the last 20 raw lines.
 - A shared `_lib/` helper can mark lines for any script: without `output: summary`, the marker is just removed.

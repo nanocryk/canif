@@ -36,14 +36,19 @@ summarize_diagnostics() {
 }
 
 # Build errors if tests never ran, else failure details and summed totals.
+# A test binary that crashed has no `test result:` line, so it is reported on its own.
 summarize_tests() {
+  local crashes crashed=""
+  crashes=$(grep -E "^ +process didn't exit successfully: " "$cargo_log" | sed 's/^ */crashed: /')
+  [[ -n $crashes ]] && show <<<"$crashes"
   if ! grep -q '^test result:' "$cargo_log"; then
     summarize_diagnostics
     return
   fi
+  [[ -n $crashes ]] && crashed=", $(wc -l <<<"$crashes" | tr -d ' ') crashed"
   sed -n '/^failures:$/,/^test result:/p' "$cargo_log" \
     | grep -vE '^test result:|^note: run with `RUST_BACKTRACE' | cat -s | head -150 | show
-  awk '/^test result:/ { passed += $4; failed += $6; ignored += $8; binaries++ }
-       END { print passed " passed, " failed " failed, " ignored " ignored, in " binaries " test binaries" }' \
+  awk -v crashed="$crashed" '/^test result:/ { passed += $4; failed += $6; ignored += $8; binaries++ }
+       END { print passed " passed, " failed " failed, " ignored " ignored, in " binaries " test binaries" crashed }' \
     "$cargo_log" | show
 }

@@ -34,8 +34,14 @@ pub enum Action {
     /// Same as `run`, but refuses scripts whose header sets `risky: true`. Meant for allowlisting.
     #[command(disable_help_flag = true)]
     Auto(Invocation),
-    /// Print the miss log (unknown names, validation failures) grouped by script name.
-    Misses,
+    /// Print the miss log (unknown names, validation failures) grouped by script name;
+    /// with terms, only the names containing any term.
+    Misses {
+        terms: Vec<String>,
+        /// Only the misses from this day on (UTC)
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        since: Option<misses::Day>,
+    },
     /// Validate every script header and report conflicts.
     Check,
     /// Print the reference for writing scripts: header format, arg kinds, env, config.
@@ -91,6 +97,9 @@ impl Invocation {
 }
 
 pub const GUIDE: &str = include_str!("guide.md");
+/// After a script name, prints its usage unless the script declares [`HELP_ARG`] itself.
+const HELP_OPTION: &str = "--help";
+const HELP_ARG: &str = "help";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -146,8 +155,8 @@ pub fn execute(cli: Cli) -> Result<i32, CliError> {
             run_invocation.streams(),
         ),
         Action::Auto(invocation) => run(&invocation, Mode::Auto, Streams::Relayed),
-        Action::Misses => {
-            emit(&misses_summary()?)?;
+        Action::Misses { terms, since } => {
+            emit(&misses_summary(&misses::Filter { terms, since })?)?;
             Ok(0)
         }
         Action::Check => {
@@ -223,6 +232,11 @@ fn run_script(
     let discovery = discover()?;
     let script = find(&discovery, invocation.name())?;
     let header = load_header(script)?;
+    let asks_help = invocation.args().iter().any(|arg| arg == HELP_OPTION);
+    if asks_help && !header.args.contains_key(HELP_ARG) {
+        emit(&show(script, &header))?;
+        return Ok(0);
+    }
     if mode == Mode::Auto && header.risk == Risk::Risky {
         return Err(CliError::RiskyInAuto {
             name: script.name.clone(),
@@ -251,14 +265,14 @@ fn run_script(
     )?)
 }
 
-fn misses_summary() -> Result<String, CliError> {
+fn misses_summary(filter: &misses::Filter) -> Result<String, CliError> {
     let Some(home) = std::env::home_dir() else {
-        return Ok(misses::summary(""));
+        return Ok(misses::summary("", filter));
     };
     let path = misses::log_path(&home);
     match std::fs::read(&path) {
-        Ok(bytes) => Ok(misses::summary(&String::from_utf8_lossy(&bytes))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(misses::summary("")),
+        Ok(bytes) => Ok(misses::summary(&String::from_utf8_lossy(&bytes), filter)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(misses::summary("", filter)),
         Err(source) => Err(CliError::MissLog { path, source }),
     }
 }
@@ -491,10 +505,14 @@ fn check(discovery: &Discovery) -> Report {
         lines.push(problem.to_string());
         problem_count += 1;
     }
+    let mut pattern_warnings = Vec::new();
     for script in &discovery.scripts {
-        if let Err(error) = load_header(script) {
-            lines.push(error.to_string());
-            problem_count += 1;
+        match load_header(script) {
+            Ok(header) => pattern_warnings.extend(word_pattern_warnings(script, &header)),
+            Err(error) => {
+                lines.push(error.to_string());
+                problem_count += 1;
+            }
         }
     }
     for conflict in &discovery.conflicts {
@@ -505,6 +523,7 @@ fn check(discovery: &Discovery) -> Report {
         ));
         problem_count += 1;
     }
+    lines.append(&mut pattern_warnings);
     for unknown in &discovery.unknown {
         lines.push(format!(
             "warning: not a script (unknown extension): {}",
@@ -525,6 +544,30 @@ fn check(discovery: &Discovery) -> Report {
     let mut text = lines.join("\n");
     text.push('\n');
     Report { text, outcome }
+}
+
+/// Patterns that only list words hide them from usage lines, unlike `choices` or a flag.
+fn word_pattern_warnings(script: &Script, header: &Header) -> Vec<String> {
+    let path = script.path.display();
+    header
+        .args
+        .iter()
+        .filter_map(|(name, spec)| {
+            let ArgKind::Pattern { source, .. } = &spec.kind else {
+                return None;
+            };
+            let words = header::listed_words(source)?;
+            Some(match (words.as_slice(), spec.presence) {
+                ([word], Presence::Optional) => format!(
+                    "warning: {path}: arg `{name}`: pattern only accepts `{word}`, use `type: flag`"
+                ),
+                _ => format!(
+                    "warning: {path}: arg `{name}`: pattern only lists words, use `choices: [{}]` to show them in the usage line",
+                    words.join(", ")
+                ),
+            })
+        })
+        .collect()
 }
 
 fn plural<'word>(count: usize, one: &'word str, many: &'word str) -> &'word str {

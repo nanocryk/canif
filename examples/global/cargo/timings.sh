@@ -11,9 +11,11 @@
 #     type: flag
 #     help: Build the test binaries too (cargo test --no-run), not just the libs and bins
 #   top:
-#     pattern: '[0-9]+'
+#     type: int
+#     min: 1
 #     optional: true
-#     help: How many units to list, default 10
+#     default: 10
+#     help: Units listed
 # ---
 set -uo pipefail
 source "$CANIF_DIR/_lib/cargo.sh"
@@ -41,7 +43,7 @@ CANIF_REPORT="$report" "$python" - <<'EOF' | show
 import json, os, re
 
 report = os.environ["CANIF_REPORT"]
-top = int(os.environ.get("CANIF_TOP") or 10)
+top = int(os.environ["CANIF_TOP"])
 html = open(report, encoding="utf-8").read()
 match = re.search(r"const UNIT_DATA = (\[.*?\]);\n", html, re.S)
 if not match:

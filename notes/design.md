@@ -145,7 +145,8 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
   ```
 
 - A marker rather than a third file descriptor: a plain print works in every language, line order is kept, and extra descriptors do not reach Python and Node reliably on Windows.
-- The marker is `@show-<8 hex digits>`, random per run, so a tool's output cannot carry it by accident. It counts only at the start of a line, on stdout or stderr. The marker and one space after it are removed, in the log too.
+- The marker is `@show-<8 hex digits>`, random per run, so a tool's output cannot carry it by accident. The marker and one space after it are removed, in the log too.
+- On stderr the marker counts only at the start of a line: `set -x` traces the marked commands there. On stdout it also counts inside a line, which is split in two at the marker: a tool's output may end without a newline, and the summary line would stick to it.
 - It is set and removed for every script, so a shared `_lib/` helper can mark lines without knowing the caller's header. Without `output: summary`, it changes nothing else.
 - `head` / `tail` given per call apply to the shown lines.
 - When a summary script fails and unmarked lines came after its last marked one, it died before summarizing: canif prints `canif: exited <code>, last <n> log lines:` and those lines, 20 at most. A script that ends on its summary gets nothing more.
@@ -161,7 +162,7 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - Line format: tab-separated `<timestamp>\t<cwd>\t<name>\t<reason>\t<arg>...`, one field per argv value after the name (none when there are no args). `\`, tab, CR and LF inside a field are escaped as `\\`, `\t`, `\r`, `\n`. Timestamp: UTC `2026-09-24T13:05:09Z`. Reason: `unknown script`, or the validation error's first line (`arg `mode`: `nope` is not one of fast|slow`).
 - Cap: append, then when the file holds more than 1000 lines, write the last 1000 to a temp file in the same directory and rename it over the log. Concurrent runs are best effort.
 - A write failure prints one `canif: ` warning; output and exit code are unchanged. No home: nothing is written.
-- `canif misses` output: one `<total>  <name>` line per script name, most misses first (ties by name), each followed by `     <count>  <reason>` lines, same order. argv, cwd and timestamps are not printed. Empty or missing log: `no misses recorded`. Malformed lines are skipped.
+- `canif misses` output: one `<total>  <name>` line per script name, most misses first (ties by name), each followed by `     <count>  <reason>` lines, same order. argv, cwd and timestamps are not printed. Empty or missing log: `no misses recorded`; nothing left by the filters: `no miss matches`. Malformed lines are skipped.
 
 ## CLI
 
@@ -172,10 +173,13 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
   - A `risky: true` script is marked so the agent picks the right subcommand on the first call: `  deploy/prod <env:staging|prod>  # [risky] Deploy the app`.
   - Ends with a `shadowed:` block when a script matching the terms is hidden by a same-named one in a nearer `.canif`, one line per hidden script: `  <name>  <its .canif path>  (by <winner .canif path>)`. A name hidden by a same-dir conflict reads `(by conflict in <.canif path>)`. Same-dir conflicts themselves are not shadowing: `canif check` reports them.
 - `canif show <name>`: usage line (prefixed `canif run` for risky scripts, `canif auto` otherwise, as in validation errors), description, source path, `risky: true` for risky scripts, then one line per arg: `arg <name>: <kind>, required|optional[, many][, default: ...][, help: ...]`.
-- `canif run [--head <n>] [--tail <n>] [--raw] <name> [args...]`: validate, then exec, for any script. Everything after the name goes to the script's arg parsing, including `--help` and `--`. The command for humans, and for risky scripts.
+- `canif run [--head <n>] [--tail <n>] [--raw] <name> [args...]`: validate, then exec, for any script. Everything after the name goes to the script's arg parsing, including `--`. The command for humans, and for risky scripts.
+  - `--help` anywhere after the name prints what `canif show <name>` prints and exits 0, without running the script or recording a miss. Same for `auto`, risky scripts included. A script that declares a `help` arg gets it instead.
 - `canif auto [--head <n>] [--tail <n>] <name> [args...]`: same as `run`, but refuses `risky: true` scripts and names `canif run`. The command for allowlisting.
-- `canif misses`: the miss log grouped by script name, with counts.
-- `canif check`: validate all headers. Header errors, name conflicts, unreadable entries and invalid configs exit 1; unknown files are warnings. It reports every problem instead of stopping at the first; other commands fail on the first discovery problem.
+- `canif misses [terms...] [--since <YYYY-MM-DD>]`: the miss log grouped by script name, with counts. With terms, only the names containing any of them (case-insensitive). `--since` keeps the misses from that day on (UTC, like the log), to leave out those fixed before.
+- `canif check`: validate all headers. Header errors, name conflicts, unreadable entries and invalid configs exit 1; unknown files are warnings.
+  - A `pattern` that only lists words (`a|b|c`, anchors and one enclosing group allowed) is a warning: `choices` accepts the same values and shows them in usage lines. An optional arg with a single word should be a flag.
+  - It reports every problem instead of stopping at the first; other commands fail on the first discovery problem.
 - `canif guide`: script authoring reference (header format, arg kinds, env, config), compiled into the binary from `src/guide.md` so it is available wherever canif is installed. Its example is parsed by a unit test.
 
 Errors:
@@ -187,7 +191,7 @@ Errors:
 ## Claude Code integration
 
 - README documents a settings snippet; canif never edits Claude Code settings itself.
-  - allow: `Bash(canif auto *)`, `Bash(canif list*)`, `Bash(canif show *)`, `Bash(canif check)`, `Bash(canif guide)`, `Bash(canif misses)`
+  - allow: `Bash(canif auto *)`, `Bash(canif list*)`, `Bash(canif show *)`, `Bash(canif check)`, `Bash(canif guide)`, `Bash(canif misses*)`
   - `canif run` is deliberately left out, so risky scripts always prompt. No subcommand may start with `auto`: an allow rule is a plain prefix match, so `Bash(canif auto *)` would also approve `canif auto-<anything>`.
   - ask: `Edit(**/.canif/**)`, `Edit(~/.canif/**)`, `Write(**/.canif/**)`, `Write(~/.canif/**)`. `Edit` rules alone do not cover Write creating a new file: it runs without a prompt. `**/` only matches under the current project.
 - Ask rules take precedence over allow rules and over `acceptEdits` mode; only `bypassPermissions` skips them.

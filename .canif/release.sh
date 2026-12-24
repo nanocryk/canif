@@ -15,6 +15,8 @@ manifest=$(grep -m1 -E '^version = "' Cargo.toml | sed -E 's/^version = "(.*)"/\
 [[ $manifest == "$CANIF_VERSION" ]] || { echo "Cargo.toml has $manifest, not $CANIF_VERSION"; exit 1; }
 grep -qxF "## $CANIF_VERSION" CHANGELOG.md || { echo "CHANGELOG.md has no '## $CANIF_VERSION' section"; exit 1; }
 [[ -z $(git status --porcelain) ]] || { echo "working tree not clean"; exit 1; }
+remote_main=$(git ls-remote origin refs/heads/main | cut -f1)
+[[ $(git rev-parse HEAD) == "$remote_main" ]] || { echo "HEAD is not origin's main, push it and wait for CI first"; exit 1; }
 if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
   echo "tag $tag already exists"
   exit 1

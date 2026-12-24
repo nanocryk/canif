@@ -257,6 +257,26 @@ fn fold(text: &str) -> String {
         .join(" ")
 }
 
+/// The words of a pattern that only lists words (`a|b`, `^(a|b)$`), `None` for any other regex.
+pub fn listed_words(pattern: &str) -> Option<Vec<&str>> {
+    let inner = pattern.strip_prefix('^').unwrap_or(pattern);
+    let inner = inner.strip_suffix('$').unwrap_or(inner);
+    let inner = inner
+        .strip_prefix("(?:")
+        .or_else(|| inner.strip_prefix('('))
+        .and_then(|group| group.strip_suffix(')'))
+        .unwrap_or(inner);
+    let words: Vec<&str> = inner.split('|').collect();
+    let is_word = |word: &&str| {
+        !word.is_empty()
+            && !word.starts_with('-')
+            && word
+                .chars()
+                .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
+    };
+    words.iter().all(is_word).then_some(words)
+}
+
 pub fn env_name(arg_name: &str) -> String {
     format!("CANIF_{}", arg_name.to_ascii_uppercase().replace('-', "_"))
 }
@@ -763,6 +783,23 @@ cargo test -p \"$CANIF_CRATE\" ${CANIF_RELEASE:+--release} -- \"${CANIF_FILTER:-
         assert!(regex.is_match("a"));
         assert!(!regex.is_match("ab"));
         assert!(!regex.is_match("ba"));
+    }
+
+    #[test]
+    fn word_list_patterns() {
+        for pattern in ["a|b-c|d_1", "^a|b-c|d_1$", "(a|b-c|d_1)", "^(?:a|b-c|d_1)$"] {
+            assert_eq!(
+                listed_words(pattern),
+                Some(vec!["a", "b-c", "d_1"]),
+                "{pattern}"
+            );
+        }
+        assert_eq!(listed_words("dump"), Some(vec!["dump"]));
+        for pattern in [
+            "", "a|", "[a-z]+", "a.b|c", "(a)|(b)", "a|b+", "-a|b", "a b",
+        ] {
+            assert_eq!(listed_words(pattern), None, "{pattern}");
+        }
     }
 
     #[test]

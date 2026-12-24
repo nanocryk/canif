@@ -4,6 +4,11 @@
 
 - `output: summary` in the header: only the lines starting with `$CANIF_SHOW` are printed, the log keeps every line. A script that fails before its summary gets its last 20 raw lines printed.
 - `canif run --raw` attaches the script to the terminal, untrimmed and unlogged.
+- `--help` after a script name prints what `canif show` prints, unless the script declares a `help` arg.
+- `canif check` warns about a `pattern` that only lists words: `choices` or `type: flag` shows them in usage lines.
+- `canif misses [terms...] [--since <YYYY-MM-DD>]` filters by script name and day. The allow rule becomes `Bash(canif misses*)`.
+- Example cargo scripts report test binaries that crashed, which the totals left out. `cargo/timings --top` is an int with a default.
+- Fixed: `rust-version` is 1.89, which `serde-saphyr` already needed.
 - `.py` scripts run with `PYTHONUNBUFFERED=1`, so their lines reach the log live.
 - Changed: `canif: log <path>` is no longer printed on every run, only for `output: summary` scripts, after 10 seconds, or on failure. The trimmed notice still carries the path.
 - Breaking: args named `dir`, `project` or `show` are header errors. The first two used to replace `CANIF_DIR` and `CANIF_PROJECT`.

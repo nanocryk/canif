@@ -2,7 +2,7 @@
 name = "canif"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Run reviewed scripts with validated arguments, so AI agents can be allowlisted on one command"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nanocryk/canif"
