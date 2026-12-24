@@ -182,22 +182,23 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
   - A `pattern` that only lists words (`a|b|c`, anchors and one enclosing group allowed) is a warning: `choices` accepts the same values and shows them in usage lines. An optional arg with a single word should be a flag.
   - It reports every problem instead of stopping at the first; other commands fail on the first discovery problem.
 - `canif guide`: script authoring reference (header format, arg kinds, env, config), compiled into the binary from `src/guide.md` so it is available wherever canif is installed. Its example is parsed by a unit test.
+- `canif skill`: the exact content of `skill/SKILL.md`, front matter included, and nothing else. Compiled into the binary, since `cargo install` installs nothing but it: an agent or a setup tool writes the file itself. canif writes no file and does not know `~/.claude`.
 
 Errors:
 - canif's own errors go to stderr prefixed `canif: `, exit code 2. Errors parsing canif's own arguments keep clap's format.
 - Unknown script name: suggest the closest match, within one edit per 3 chars of the typed name (at least 1, at most 3), else the only name containing it.
-- A closed stdout (`canif list | head`) is not an error for `list`, `show`, `misses`, `check`, `guide`.
+- A closed stdout (`canif list | head`) is not an error for `list`, `show`, `misses`, `check`, `guide`, `skill`.
 - Validation failure: print the failing arg and the rule it broke, then `help: <text>` when that arg has a `help`, then `usage: <usage line>`, so the agent fixes it in one retry. The miss log only gets the first line.
 
 ## Claude Code integration
 
 - README documents a settings snippet; canif never edits Claude Code settings itself.
-  - allow: `Bash(canif auto *)`, `Bash(canif list*)`, `Bash(canif show *)`, `Bash(canif check)`, `Bash(canif guide)`, `Bash(canif misses*)`
+  - allow: `Bash(canif auto *)`, `Bash(canif list*)`, `Bash(canif show *)`, `Bash(canif check)`, `Bash(canif guide)`, `Bash(canif skill)`, `Bash(canif misses*)`
   - `canif run` is deliberately left out, so risky scripts always prompt. No subcommand may start with `auto`: an allow rule is a plain prefix match, so `Bash(canif auto *)` would also approve `canif auto-<anything>`.
   - ask: `Edit(**/.canif/**)`, `Edit(~/.canif/**)`, `Write(**/.canif/**)`, `Write(~/.canif/**)`. `Edit` rules alone do not cover Write creating a new file: it runs without a prompt. `**/` only matches under the current project.
 - Ask rules take precedence over allow rules and over `acceptEdits` mode; only `bypassPermissions` skips them.
 - Agents may read scripts and propose changes; writes go through user approval.
-- A small agent-facing skill lives in the repo: run `canif list <terms>` before writing an ad-hoc command, plain `canif list` when exploring.
+- A small agent-facing skill lives in `skill/SKILL.md`, printed by `canif skill`: run `canif list <terms>` before writing an ad-hoc command, plain `canif list` when exploring.
 
 ## Stack
 

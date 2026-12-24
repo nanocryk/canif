@@ -46,6 +46,8 @@ pub enum Action {
     Check,
     /// Print the reference for writing scripts: header format, arg kinds, env, config.
     Guide,
+    /// Print the agent skill, to write into a `SKILL.md`.
+    Skill,
 }
 
 #[derive(Debug, Args)]
@@ -97,6 +99,7 @@ impl Invocation {
 }
 
 pub const GUIDE: &str = include_str!("guide.md");
+const SKILL: &str = include_str!("../skill/SKILL.md");
 /// After a script name, prints its usage unless the script declares [`HELP_ARG`] itself.
 const HELP_OPTION: &str = "--help";
 const HELP_ARG: &str = "help";
@@ -169,6 +172,10 @@ pub fn execute(cli: Cli) -> Result<i32, CliError> {
         }
         Action::Guide => {
             emit(GUIDE)?;
+            Ok(0)
+        }
+        Action::Skill => {
+            emit(SKILL)?;
             Ok(0)
         }
     }

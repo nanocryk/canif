@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - `output: summary` in the header: only the lines starting with `$CANIF_SHOW` are printed, the log keeps every line. A script that fails before its summary gets its last 20 raw lines printed.
 - `canif run --raw` attaches the script to the terminal, untrimmed and unlogged.
+- `canif skill` prints the agent skill, so installing it no longer needs a clone of the repo.
 - `--help` after a script name prints what `canif show` prints, unless the script declares a `help` arg.
 - A validation error also prints the failing arg's `help`.
 - Usage lines show int bounds: `[--height <height:200..=6000>=800]`.

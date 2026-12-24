@@ -60,6 +60,7 @@ Allow canif in Claude Code, in `~/.claude/settings.json` (or a project's `.claud
       "Bash(canif show *)",
       "Bash(canif check)",
       "Bash(canif guide)",
+      "Bash(canif skill)",
       "Bash(canif misses*)"
     ],
     "ask": [
@@ -75,7 +76,12 @@ Allow canif in Claude Code, in `~/.claude/settings.json` (or a project's `.claud
 - `canif run` is left out of `allow` on purpose: it is the only way to run `risky: true` scripts, so those always prompt.
 - The `ask` rules make every script change go through you. They win over allow rules and over `acceptEdits` mode. The `Write` rules are needed too: with `Edit` rules alone, Write created a new script under `.canif/` without any prompt, while Edit on an existing script did prompt. `**/.canif/**` only matches under the current project, hence the separate `~/.canif` rule.
 
-Install the agent skill, which tells the agent to look for a script before writing an ad-hoc command: copy `skill/` to `~/.claude/skills/canif/`.
+Install the agent skill, which tells the agent to look for a script before writing an ad-hoc command. `canif skill` prints it; write it again after updating canif (on Windows, run this in Git Bash):
+
+```sh
+mkdir -p ~/.claude/skills/canif
+canif skill > ~/.claude/skills/canif/SKILL.md
+```
 
 Optionally, start from the example scripts: from a clone of this repo, `cp -r examples/global/. ~/.canif/` (see [Example scripts](#example-scripts)).
 
@@ -97,6 +103,7 @@ canif misses [terms...] [--since <YYYY-MM-DD>]
 canif check             validate every header and config, report conflicts, stray files
                         and patterns that should be `choices` or a flag
 canif guide             script authoring reference (header format, arg kinds, env, config)
+canif skill             the agent skill, to write into a SKILL.md
 ```
 
 ## Trust model

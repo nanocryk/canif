@@ -374,6 +374,15 @@ fn run_home_script() {
 }
 
 #[test]
+fn skill_prints_the_skill_file_exactly() {
+    let output = Fixture::new().canif(&["skill"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("skill/SKILL.md");
+    assert_eq!(output.stdout, fs::read(file).unwrap());
+    assert_eq!(stderr(&output), "");
+}
+
+#[test]
 fn check_success() {
     let fixture = Fixture::new();
     fixture.write(".canif/echo/all.sh", ECHO_ALL);
