@@ -127,7 +127,7 @@ pub enum CliError {
     #[error("script `{name}` has `risky: true`, run it with `canif run {name}`")]
     RiskyInAuto { name: String },
     #[error(transparent)]
-    Bind(#[from] BindError),
+    Bind(#[from] Box<BindError>),
     #[error(transparent)]
     Exec(#[from] ExecError),
     #[error("cannot read miss log {}: {source}", path.display())]
@@ -665,7 +665,7 @@ mod tests {
         let header = header::parse(example.trim_start()).unwrap();
         assert_eq!(
             usage::line("cargo/test", &header),
-            "cargo/test <crate:core|cli> [--filter <filter>] [--jobs <jobs>=4] [--release]"
+            "cargo/test <crate:core|cli> [--filter <filter>] [--jobs <jobs:1..=16>=4] [--release]"
         );
     }
 

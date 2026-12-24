@@ -149,7 +149,7 @@ fn list_groups_by_origin() {
     let expected = format!(
         "{}:
   broken  # invalid header, run canif check
-  cargo/test <crate:core|cli> [--count <count>] [--release]  # Run tests of one crate
+  cargo/test <crate:core|cli> [--count <count:1..=5>] [--release]  # Run tests of one crate
   echo/all <mode:fast|slow> <files>... [--filter <filter>] [--release]  # Echo everything
 {}:
   greet  # Say hello from home
@@ -329,6 +329,22 @@ fn run_validation_failure() {
 usage: canif auto echo/all <mode:fast|slow> <files>... [--filter <filter>] [--release]
 "
     );
+}
+
+#[test]
+fn validation_failure_shows_the_arg_help() {
+    let fixture = listed_fixture();
+    let output = fixture.canif(&["run", "echo/all", "fast", "a.rs", "--filter", "A1"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output).replace("\r\n", "\n"),
+        "canif: arg `filter`: `A1` does not match pattern `^[a-z]+$`
+help: Name filter
+usage: canif auto echo/all <mode:fast|slow> <files>... [--filter <filter>] [--release]
+"
+    );
+    let lines = miss_lines(&fixture);
+    assert!(!lines[0].contains("Name filter"), "{lines:?}");
 }
 
 #[test]
@@ -515,7 +531,7 @@ fn show_and_list_print_defaults() {
     let output = fixture.canif(&["show", "defaults"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let expected = format!(
-        "usage: canif auto defaults [--count <count>=3] [--label <label>=hi]
+        "usage: canif auto defaults [--count <count:1..>=3] [--label <label>=hi]
 description: Echo defaults
 source: {}
 arg count: int >= 1, optional, default: 3, help: Repeat count
@@ -528,7 +544,7 @@ arg label: text, optional, default: hi
     let output = fixture.canif(&["list"]);
     assert!(
         stdout(&output)
-            .contains("  defaults [--count <count>=3] [--label <label>=hi]  # Echo defaults\n")
+            .contains("  defaults [--count <count:1..>=3] [--label <label>=hi]  # Echo defaults\n")
     );
 }
 

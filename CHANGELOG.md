@@ -5,6 +5,8 @@
 - `output: summary` in the header: only the lines starting with `$CANIF_SHOW` are printed, the log keeps every line. A script that fails before its summary gets its last 20 raw lines printed.
 - `canif run --raw` attaches the script to the terminal, untrimmed and unlogged.
 - `--help` after a script name prints what `canif show` prints, unless the script declares a `help` arg.
+- A validation error also prints the failing arg's `help`.
+- Usage lines show int bounds: `[--height <height:200..=6000>=800]`.
 - `canif check` warns about a `pattern` that only lists words: `choices` or `type: flag` shows them in usage lines.
 - `canif misses [terms...] [--since <YYYY-MM-DD>]` filters by script name and day. The allow rule becomes `Bash(canif misses*)`.
 - Example cargo scripts report test binaries that crashed, which the totals left out. `cargo/timings --top` is an int with a default.

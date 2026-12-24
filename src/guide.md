@@ -48,7 +48,7 @@ Called as: `canif auto cargo/test core --filter foo --release` (agents, allowlis
 
 - `choices: [a, b]`: one of the values.
 - `pattern: <regex>`: must match the whole value (anchored automatically). For a list of words, use `choices`: usage lines show them.
-- `type: int`, optional `min` / `max`: integer in range.
+- `type: int`, optional `min` / `max`: integer in range, shown in usage lines.
 - `type: flag`: bare `--name`, no value. Always optional.
 - none: any text.
 
@@ -57,8 +57,8 @@ Called as: `canif auto cargo/test core --filter foo --release` (agents, allowlis
 - `optional: true`: passed as `--name value` or `--name=value`.
 - `named: true`: required but passed by name.
 - `many: true`: takes all remaining positional values. Only one, and it must be the last positional.
-- `help: ...`: shown by `canif show <name>` and `canif auto <name> --help`.
-- `default: <value>`: exported when an optional arg is omitted, shown in the usage line (`[--jobs <jobs>=4]`). Not allowed on required, `many` or flag args. Validated like a call-time value; an invalid default is a header error.
+- `help: ...`: shown by `canif show <name>`, `canif auto <name> --help`, and the error when a value is refused. Say what the pattern expects: `Trace name, without folder or extension`.
+- `default: <value>`: exported when an optional arg is omitted, shown in the usage line (`[--jobs <jobs:1..=16>=4]`). Not allowed on required, `many` or flag args. Validated like a call-time value; an invalid default is a header error.
 
 Required args without `named` are positional.
 

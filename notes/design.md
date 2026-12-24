@@ -169,6 +169,7 @@ cargo test -p "$CANIF_CRATE" ${CANIF_RELEASE:+--release} ${CANIF_FILTER:+"$CANIF
 - `canif list [terms...]`: scripts matching any term (case-insensitive substring) in name or description; all scripts without terms. Plain text, no JSON.
   - One `<.canif path>:` header line per origin directory that has listed scripts.
   - One line per script: `  <usage line>  # <description>`, e.g. `  cargo/test <crate:core|cli> [--filter <filter>] [--release]  # Run tests of one crate`.
+  - Usage lines show the bounds of an int: `<height:200..=6000>`, `<count:1..>` with only `min`, `<count:..=5>` with only `max`.
   - A script with an invalid header is listed as `  <name>  # invalid header, run canif check`.
   - A `risky: true` script is marked so the agent picks the right subcommand on the first call: `  deploy/prod <env:staging|prod>  # [risky] Deploy the app`.
   - Ends with a `shadowed:` block when a script matching the terms is hidden by a same-named one in a nearer `.canif`, one line per hidden script: `  <name>  <its .canif path>  (by <winner .canif path>)`. A name hidden by a same-dir conflict reads `(by conflict in <.canif path>)`. Same-dir conflicts themselves are not shadowing: `canif check` reports them.
@@ -186,7 +187,7 @@ Errors:
 - canif's own errors go to stderr prefixed `canif: `, exit code 2. Errors parsing canif's own arguments keep clap's format.
 - Unknown script name: suggest the closest match, within one edit per 3 chars of the typed name (at least 1, at most 3), else the only name containing it.
 - A closed stdout (`canif list | head`) is not an error for `list`, `show`, `misses`, `check`, `guide`.
-- Validation failure: print the failing arg, the rule it broke, and the script's usage line, so the agent fixes it in one retry.
+- Validation failure: print the failing arg and the rule it broke, then `help: <text>` when that arg has a `help`, then `usage: <usage line>`, so the agent fixes it in one retry. The miss log only gets the first line.
 
 ## Claude Code integration
 

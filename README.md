@@ -168,10 +168,11 @@ cargo/clippy [--package <package>] [--full]    same, warnings denied
 cargo/fmt [--check] [--lint]                   format, or list unformatted files; --lint then runs clippy
 cargo/test [--package <package>] [--filter <filter>]
                                                failures with panic messages, summed totals
-cargo/timings [--package <package>] [--tests] [--top <top>=10]
+cargo/timings [--package <package>] [--tests] [--top <top:1..>=10]
                                                slowest crates of a build, path to cargo's HTML report
 cargo/verify [--package <package>]             fmt check, clippy, tests; stops at the first failure
-git/loc [--exclude <exclude>] [--top <top>=60] lines per tracked file, then the total
+git/loc [--exclude <exclude>] [--top <top:1..=10000>=60]
+                                               lines per tracked file, then the total
 git/prune-merged [--into <into>] [--dry-run]   risky: delete local branches merged into the default branch
 ```
 

@@ -14,6 +14,8 @@ pub struct Bindings {
 pub struct BindError {
     pub arg: Option<String>,
     pub rule: Rule,
+    /// The failing arg's `help`.
+    pub help: Option<String>,
     pub usage: String,
 }
 
@@ -57,7 +59,7 @@ pub enum Rule {
 }
 
 impl BindError {
-    /// The failing arg and broken rule, without the usage line.
+    /// The failing arg and broken rule, without the help and usage lines.
     pub fn reason(&self) -> String {
         match &self.arg {
             Some(arg) => format!("arg `{arg}`: {}", self.rule),
@@ -68,7 +70,11 @@ impl BindError {
 
 impl fmt::Display for BindError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}\nusage: {}", self.reason(), self.usage)
+        writeln!(formatter, "{}", self.reason())?;
+        if let Some(help) = &self.help {
+            writeln!(formatter, "help: {help}")?;
+        }
+        write!(formatter, "usage: {}", self.usage)
     }
 }
 
@@ -79,11 +85,20 @@ enum Provided {
     Value(String),
 }
 
-pub fn bind(script_name: &str, header: &Header, raw: &[String]) -> Result<Bindings, BindError> {
-    let fail = |arg: Option<&str>, rule: Rule| BindError {
-        arg: arg.map(str::to_owned),
-        rule,
-        usage: usage::command(script_name, header),
+pub fn bind(
+    script_name: &str,
+    header: &Header,
+    raw: &[String],
+) -> Result<Bindings, Box<BindError>> {
+    let fail = |arg: Option<&str>, rule: Rule| {
+        Box::new(BindError {
+            arg: arg.map(str::to_owned),
+            rule,
+            help: arg
+                .and_then(|name| header.args.get(name))
+                .and_then(|spec| spec.help.clone()),
+            usage: usage::command(script_name, header),
+        })
     };
 
     let mut named: HashMap<&str, Provided> = HashMap::new();
@@ -269,7 +284,7 @@ mod tests {
         raw.iter().map(|token| (*token).to_owned()).collect()
     }
 
-    fn bind_args(args_yaml: &str, raw: &[&str]) -> Result<Bindings, BindError> {
+    fn bind_args(args_yaml: &str, raw: &[&str]) -> Result<Bindings, Box<BindError>> {
         bind("test/script", &header_with_args(args_yaml), &tokens(raw))
     }
 
@@ -580,11 +595,24 @@ mod tests {
     }
 
     #[test]
+    fn display_shows_the_help_of_the_failing_arg_only() {
+        let error = bind_args(DESIGN_ARGS, &["core", "--filter", "a b"]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "arg `filter`: `a b` does not match pattern `^[A-Za-z0-9_:]+$`\nhelp: Test name filter\nusage: canif auto test/script <crate:core|cli> [--filter <filter>] [--release]"
+        );
+        assert!(!error.reason().contains("help"));
+        for raw in [&["core", "--verbose"][..], &["core", "extra"], &["nope"]] {
+            assert_eq!(bind_args(DESIGN_ARGS, raw).unwrap_err().help, None);
+        }
+    }
+
+    #[test]
     fn display_escapes_control_chars() {
         let error = bind_args(DESIGN_ARGS, &["core", "--filter", "a\0b"]).unwrap_err();
         let message = error.to_string();
         assert!(message.starts_with("arg `filter`: \"a\\0b\""), "{message}");
         assert!(!message.contains('\0'));
-        assert_eq!(message.lines().count(), 2);
+        assert_eq!(message.lines().count(), 3);
     }
 }

@@ -31,6 +31,18 @@ pub fn command(script_name: &str, header: &Header) -> String {
 fn placeholder(name: &str, spec: &ArgSpec) -> String {
     match &spec.kind {
         ArgKind::Choices(choices) => format!("<{name}:{}>", choices.join("|")),
+        ArgKind::Int {
+            min: Some(min),
+            max: Some(max),
+        } => format!("<{name}:{min}..={max}>"),
+        ArgKind::Int {
+            min: Some(min),
+            max: None,
+        } => format!("<{name}:{min}..>"),
+        ArgKind::Int {
+            min: None,
+            max: Some(max),
+        } => format!("<{name}:..={max}>"),
         _ => format!("<{name}>"),
     }
 }
@@ -100,7 +112,18 @@ mod tests {
         );
         assert_eq!(
             line("git/commit", &header),
-            "git/commit <files>... --message <message> [--force] [--count <count>]"
+            "git/commit <files>... --message <message> [--force] [--count <count:1..>]"
+        );
+    }
+
+    #[test]
+    fn int_bounds_follow_the_name() {
+        let header = header_with_args(
+            "any:\n  type: int\nleast:\n  type: int\n  min: -2\nmost:\n  type: int\n  max: 5\nheight:\n  type: int\n  min: 200\n  max: 6000\n  optional: true\n  default: 800",
+        );
+        assert_eq!(
+            line("x", &header),
+            "x <any> <least:-2..> <most:..=5> [--height <height:200..=6000>=800]"
         );
     }
 
